@@ -21,8 +21,8 @@ import os from "node:os";
 import path from "node:path";
 import type { SkillInfo } from "../../shared/api.ts";
 import { skillFile } from "./config.ts";
-import { pluginSkillDirs } from "./plugin-skills.ts";
 import { writeAtomic } from "./atomic-write.ts";
+import { pluginSkillDirs } from "./plugin-skills.ts";
 
 // Subscription-first: new runs (manual and routine) pause when /usage says a
 // window is nearly spent. runBudget turns on the per-run API-equivalent cap
@@ -171,7 +171,7 @@ class Deck {
   saveTeamRoutine(id: string, routine: Record<string, unknown>) {
     const raw = JSON.parse(fs.readFileSync(this.configPath, "utf-8"));
     const list = Array.isArray(raw.routines) ? raw.routines : [];
-    const i = list.findIndex((r: any) => r?.id === id);
+    const i = list.findIndex((r: any) => String(r?.id ?? "") === id);
     if (i < 0) throw new Error(`deck.json has no routine ${id}.`);
     list[i] = routine;
     writeAtomic(this.configPath, JSON.stringify(raw, null, 2) + "\n");

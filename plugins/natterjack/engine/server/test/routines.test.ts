@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Routine } from "../../shared/api.ts";
-import { Routines, Scheduler, checkRoutine, describeSchedule, dueSlot, nextFire, routineId } from "../src/routines.ts";
+import { ROUTINE_KEYS, Routines, Scheduler, checkRoutine, describeSchedule, dueSlot, nextFire, routineId } from "../src/routines.ts";
 
 // Local times, so the tests hold in any time zone. 2026-11-09 is a Monday.
 const at = (day: number, h: number, m = 0) => new Date(2026, 10, day, h, m, 0, 0);
@@ -29,6 +29,12 @@ test("checkRoutine: tidies a good routine and says what's wrong with a bad one",
     [{ id: "a", preset: "missing", at: "09:00" }, /Unknown preset/],
   ];
   for (const [input, re] of bad) assert.throws(() => checkRoutine(input, { presets: ["brief"] }), re, JSON.stringify(input));
+});
+
+test("ROUTINE_KEYS holds every key checkRoutine keeps (team edits leave only the others alone)", () => {
+  const full = checkRoutine({ id: "a", enabled: true, label: "A", preset: "brief", args: { x: "1" }, at: "09:00", days: "weekdays", mode: "continue", workspace: "w", model: "opus", effort: "high", permissionMode: "plan", catchUpMinutes: 5 }, { presets: ["brief"] });
+  const timed = checkRoutine({ id: "b", prompt: "x", every: "1h", between: "08:00-18:00" });
+  for (const k of [...Object.keys(full), ...Object.keys(timed)]) assert.ok(ROUTINE_KEYS.has(k), k);
 });
 
 test("describeSchedule and routineId", () => {
@@ -100,7 +106,7 @@ test("Routines: yours are created, changed and removed; a team one can only be s
 test("Routines: editing a team routine goes to saveTeam (deck.json), keeps the team's on/off and your override", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dash-routines-"));
   const team: any[] = [{ id: "triage", preset: "brief", every: "30m", days: "daily", enabled: true }];
-  const saved: [string, Routine][] = [];
+  const saved: [string, Record<string, unknown>][] = [];
   const store = new Routines(path.join(dir, "ledger", "routines.json"), () => ({ routines: team, presets: [{ id: "brief" }] }), (id, routine) => {
     saved.push([id, routine]);
     team[team.findIndex((r) => r.id === id)] = routine;
@@ -116,6 +122,38 @@ test("Routines: editing a team routine goes to saveTeam (deck.json), keeps the t
     assert.throws(() => store.save({ id: "triage", preset: "brief", every: "5m" }), /15 minutes/);
     assert.equal(saved.length, 1);
     assert.throws(() => store.remove("triage"), /deck\.json/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("Routines: a team edit keeps unknown keys and key order, adds no defaults, and refuses a stale form", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dash-routines-"));
+  const team: any[] = [{ id: "spec", _note: "ask ops first", preset: "brief", at: "09:00", enabled: true, future: { x: 1 } }];
+  const store = new Routines(path.join(dir, "ledger", "routines.json"), () => ({ routines: team, presets: [{ id: "brief" }] }), (id, entry) => {
+    team[team.findIndex((r) => String(r.id) === id)] = entry;
+  });
+  try {
+    const base = { ...team[0] };
+    // The form fills in days "daily"; it wasn't in deck.json, so it isn't added.
+    store.save({ id: "spec", preset: "brief", at: "10:00", days: "daily", enabled: true }, { base });
+    assert.deepEqual(team[0], { id: "spec", _note: "ask ops first", preset: "brief", at: "10:00", enabled: true, future: { x: 1 } });
+    assert.deepEqual(Object.keys(team[0]), ["id", "_note", "preset", "at", "enabled", "future"]);
+    // The form still holds 09:00, but deck.json now says 10:00: refused, nothing written.
+    assert.throws(() => store.save({ id: "spec", preset: "brief", at: "11:00", enabled: true }, { base }), /changed in deck\.json since you opened it/);
+    assert.equal(team[0].at, "10:00");
+    assert.equal(store.isTeam("spec"), true);
+    assert.equal(store.isTeam("nope"), false);
+    // A team routine that doesn't check out can still be fixed from the form: the page's view fields don't count as changes.
+    team.push({ id: "broken", preset: "brief", at: "25:00" });
+    store.save({ id: "broken", preset: "brief", at: "08:00" }, { base: { id: "broken", preset: "brief", at: "25:00", enabled: false } });
+    assert.equal(team[1].at, "08:00");
+    // A numeric id in deck.json is the same routine everywhere: edited, switched off, not deletable.
+    team.push({ id: 7, preset: "brief", at: "25:00", enabled: true });
+    assert.equal(store.isTeam("7"), true);
+    store.save({ id: "7", preset: "brief", at: "07:00", enabled: true }, { base: { id: "7", preset: "brief", at: "25:00", enabled: true } });
+    assert.equal(team[2].at, "07:00");
+    store.setEnabled("7", false);
+    assert.equal(store.get("7")!.routine.enabled, false);
+    assert.throws(() => store.remove("7"), /deck\.json/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

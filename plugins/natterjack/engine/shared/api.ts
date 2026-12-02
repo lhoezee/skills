@@ -680,6 +680,8 @@ export interface RoutineView extends Routine {
 /** GET /api/routines */
 export interface RoutinesResponse {
   routines: RoutineView[];
+  /** Team routines can be edited here (deck.json): a local dashboard with full access. Older servers don't send it. */
+  teamEditable?: boolean;
   /** Every run with a watch on (PRs, a loop, a check), however old: the Loops page lists them. */
   loops?: RunMeta[];
   error?: string;
