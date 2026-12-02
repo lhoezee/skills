@@ -4,7 +4,8 @@
  * Team routines are deck.json `routines`; your own live in .claude/ledger/routines.json
  * with any team routine you switched off (or on) for yourself:
  *   { "routines": [Routine...], "team": { "<id>": { "enabled": false } } }
- * Both are re-read on every tick, so edits apply without a restart.
+ * Both are re-read on every tick, so edits apply without a restart. Editing a team routine
+ * rewrites its entry in deck.json (saveTeam), for everyone once that's committed.
  *
  * The scheduler checks every 30 s. Each routine has slots (an `at` time on its days, or
  * every N minutes lined up with local midnight, inside `between`); a slot fires at most once,
@@ -206,10 +207,13 @@ export interface ResolvedRoutine { routine: Routine; source: "team" | "personal"
 export class Routines {
   file: string;
   team: () => { routines: any[]; presets: { id: string }[] };
+  /** Replace one team routine in deck.json; without it, team routines can't be edited here. */
+  saveTeam: ((id: string, routine: Routine) => void) | null;
 
-  constructor(file: string, team: Routines["team"]) {
+  constructor(file: string, team: Routines["team"], saveTeam: Routines["saveTeam"] = null) {
     this.file = file;
     this.team = team;
+    this.saveTeam = saveTeam;
   }
 
   personal(): PersonalFile {
@@ -256,14 +260,17 @@ export class Routines {
     return this.list().find((r) => r.routine.id === id) || null;
   }
 
-  /** Create or replace one of your own routines. Returns it as saved. */
+  /**
+   * Create or replace one of your own routines, or change a team one (in deck.json, for
+   * everyone). Returns it as saved.
+   */
   save(input: RoutineInput): Routine {
     const { presets, routines: teamList } = this.team();
     const mine = this.personal();
     const teamIds = new Set(teamList.map((r: any) => String(r?.id || "")));
     let id = String(input.id || "").trim();
     if (id) {
-      if (teamIds.has(id)) throw new Error("That's one of the team's routines (deck.json): you can switch it off for yourself, or change it in deck.json.");
+      if (teamIds.has(id)) return this.saveTeamRoutine(id, input, teamList, presets);
       if (!mine.routines.some((r) => r?.id === id)) throw new Error(`No routine ${id} of yours to change.`);
     } else {
       const base = routineId(input.label || input.prompt || input.preset || "");
@@ -277,6 +284,18 @@ export class Routines {
     else mine.routines.push(routine);
     this._write(mine);
     return routine;
+  }
+
+  /**
+   * A team routine changed from the page: written back to deck.json under the same id. Its
+   * team default for on/off stays as it was (the form shows yours, which may be overridden).
+   */
+  private saveTeamRoutine(id: string, input: RoutineInput, teamList: any[], presets: { id: string }[]): Routine {
+    if (!this.saveTeam) throw new Error("Team routines are changed in deck.json.");
+    const current = teamList.find((r: any) => r?.id === id);
+    const routine = checkRoutine({ ...input, id, enabled: current?.enabled === true }, { presets: presets.map((p) => p.id), defaultEnabled: false });
+    this.saveTeam(id, routine);
+    return this.get(id)?.routine || routine;
   }
 
   /** Delete one of your own routines. */

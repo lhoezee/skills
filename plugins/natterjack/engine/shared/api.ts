@@ -665,7 +665,7 @@ export interface RoutineLast {
   manual?: boolean;
 }
 export interface RoutineView extends Routine {
-  /** deck.json (the team's, you can only switch it off for yourself) or your own. */
+  /** deck.json (the team's: Edit changes it there for everyone, on/off is for you only) or your own. */
   source: 'team' | 'personal';
   /** A team routine you switched off (or on) for yourself. */
   overridden?: boolean;

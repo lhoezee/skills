@@ -120,6 +120,9 @@ import { type RoutineDraft, blankDraft, draftFrom, draftToInput, lastSummary, wa
               <input type="number" name="catchUp" min="0" max="1440" [(ngModel)]="d.catchUp" placeholder="10" />
             </label>
           }
+          @if (editingTeam()) {
+            <p class="full note">This is a team routine: saving changes it in <code>.claude/dashboard/deck.json</code> for everyone once that's committed. Turning it on or off for yourself stays a separate switch.</p>
+          }
           <p class="full note">
             A run that's still working or waiting on your answer when the next one is due makes that one skip.
             @if (d.when === 'at') { If the dashboard was off or asleep at the time, it runs when it's back, within the catch-up time. }
@@ -162,8 +165,8 @@ import { type RoutineDraft, blankDraft, draftFrom, draftToInput, lastSummary, wa
               <a class="btn sm" routerLink="/runs" [queryParams]="{ routine: r.id, status: '' }" title="Show only this routine's runs">History</a>
               <button class="btn sm" (click)="runNow(r)" [disabled]="!!r.problem || busy() === r.id">Run now</button>
               <button class="btn sm" (click)="setEnabled(r, !r.enabled)" [disabled]="busy() === r.id">{{ r.enabled ? 'Turn off' : 'Turn on' }}</button>
+              <button class="btn sm ghost" (click)="edit(r)" [title]="r.source === 'team' ? 'Change it for the whole team (deck.json)' : 'Change this routine'">Edit</button>
               @if (r.source === 'personal') {
-                <button class="btn sm ghost" (click)="edit(r)">Edit</button>
                 <button class="btn sm ghost danger" (click)="remove(r)" [disabled]="busy() === r.id">Delete</button>
               }
             </div>
@@ -174,7 +177,7 @@ import { type RoutineDraft, blankDraft, draftFrom, draftToInput, lastSummary, wa
           } @else { <div class="empty">Loading…</div> }
         }
       </div>
-      <div class="hint">Team routines are in <code>.claude/dashboard/deck.json</code> (<code>routines</code>); switching one off here only changes it for you. Yours are in <code>.claude/ledger/routines.json</code> on this machine.</div>
+      <div class="hint">Team routines are in <code>.claude/dashboard/deck.json</code> (<code>routines</code>); editing one changes it there for everyone (commit deck.json to share it), switching one off only changes it for you. Yours are in <code>.claude/ledger/routines.json</code> on this machine.</div>
     </div>
 
     <div class="panel">
@@ -230,6 +233,8 @@ export class LoopsComponent implements OnInit {
   readonly formError = signal('');
   readonly saving = signal(false);
   readonly busy = signal<string | null>(null);
+  /** The routine being edited is one of the team's (deck.json). */
+  readonly editingTeam = signal(false);
 
   readonly routines = computed(() => this.data.routines() || []);
   /**
@@ -269,11 +274,13 @@ export class LoopsComponent implements OnInit {
 
   openNew(): void {
     this.formError.set('');
+    this.editingTeam.set(false);
     this.draft.set(blankDraft());
   }
 
   edit(r: RoutineView): void {
     this.formError.set('');
+    this.editingTeam.set(r.source === 'team');
     this.draft.set(draftFrom(r));
   }
 
@@ -295,6 +302,7 @@ export class LoopsComponent implements OnInit {
     if (!run) { try { run = (await this.api.get<{ run: RunMeta }>('/api/runs/' + id + '?events=0')).run; } catch { /* below */ } }
     if (!run) { this.toast.error('That run is gone.'); this.openNew(); return; }
     // A skill card's run repeats its prompt as it was filled in.
+    this.editingTeam.set(false);
     this.draft.set(draftFrom({ label: run.label, prompt: run.prompt, workspace: run.workspace, model: run.model || undefined, effort: run.effort || undefined, at: '09:00', days: 'weekdays' }));
   }
 
@@ -307,7 +315,7 @@ export class LoopsComponent implements OnInit {
       const routine: RoutineInput = draftToInput(d, this.presets());
       const res = await this.api.post<RoutinesResponse & { routine: { id: string } }>('/api/routines', { routine });
       this.data.applyRoutines(res);
-      this.toast.show(d.id ? 'Routine saved' : 'Routine created');
+      this.toast.show(!d.id ? 'Routine created' : this.editingTeam() ? 'Saved to deck.json' : 'Routine saved');
       this.cancel();
     } catch (e) {
       this.formError.set((e as Error).message);

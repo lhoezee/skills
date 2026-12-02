@@ -1501,7 +1501,7 @@ function readRawBody(req: http.IncomingMessage, max: number, tooLarge = `Files c
 const routines = new Routines(path.join(LEDGER_DIR, "routines.json"), () => {
   const { routines: list, presets } = deck.config();
   return { routines: list, presets };
-});
+}, (id, routine) => deck.saveTeamRoutine(id, routine as unknown as Record<string, unknown>));
 
 /** A routine's prompt: its preset filled in, or its own prompt. */
 function routinePrompt(r: Routine): string {
@@ -2641,7 +2641,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
   if (runMatch && runMatch[2] === "watch-stop") return sendJson(res, { run: runs.stopWatch(runMatch[1]) });
   // A check watch runs a command Claude wrote: nothing runs until you approve it here.
   if (runMatch && runMatch[2] === "watch-approve") return sendJson(res, { run: runs.approveWatch(runMatch[1], { startedAt: body.startedAt, command: body.command }) });
-  // Routines (the Loops page): your own are created, changed and deleted here; a team one can only be switched off for you.
+  // Routines (the Loops page): your own are created, changed and deleted here; a team one is changed in deck.json, or switched off for you.
   if (p === "/api/routines") {
     const routine = routines.save(body.routine && typeof body.routine === "object" ? body.routine : body);
     return sendJson(res, { routine, ...routinesChanged() });

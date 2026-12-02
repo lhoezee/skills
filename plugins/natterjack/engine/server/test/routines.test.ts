@@ -78,7 +78,7 @@ test("Routines: yours are created, changed and removed; a team one can only be s
     assert.equal(f.store.save({ label: "Queue check", prompt: "Again.", every: "1h" }).id, "queue-check-2");
     f.store.save({ id: "queue-check", label: "Queue check", prompt: "Check it twice.", every: "30m" });
     assert.equal(f.store.get("queue-check")!.routine.prompt, "Check it twice.");
-    assert.throws(() => f.store.save({ id: "brief", prompt: "x", at: "09:00" }), /team's routines/);
+    assert.throws(() => f.store.save({ id: "brief", prompt: "x", at: "09:00" }), /deck\.json/); // no saveTeam: not editable here
     assert.throws(() => f.store.save({ id: "ghost", prompt: "x", at: "09:00" }), /No routine ghost/);
 
     const list = f.store.list();
@@ -95,6 +95,28 @@ test("Routines: yours are created, changed and removed; a team one can only be s
     f.store.remove("queue-check-2");
     assert.equal(f.store.get("queue-check-2"), null);
   } finally { f.done(); }
+});
+
+test("Routines: editing a team routine goes to saveTeam (deck.json), keeps the team's on/off and your override", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dash-routines-"));
+  const team: any[] = [{ id: "triage", preset: "brief", every: "30m", days: "daily", enabled: true }];
+  const saved: [string, Routine][] = [];
+  const store = new Routines(path.join(dir, "ledger", "routines.json"), () => ({ routines: team, presets: [{ id: "brief" }] }), (id, routine) => {
+    saved.push([id, routine]);
+    team[team.findIndex((r) => r.id === id)] = routine;
+  });
+  try {
+    store.setEnabled("triage", false); // off for you
+    // The form sends your (overridden) on/off; the team's default stays on.
+    const r = store.save({ id: "triage", preset: "brief", every: "2h", between: "08:00-18:00", days: "weekdays", enabled: false });
+    assert.deepEqual(saved, [["triage", { id: "triage", enabled: true, preset: "brief", every: "2h", between: "08:00-18:00", days: "weekdays" }]]);
+    assert.equal(r.every, "2h");
+    assert.equal(r.enabled, false); // your override still applies
+    assert.equal(store.get("triage")!.overridden, true);
+    assert.throws(() => store.save({ id: "triage", preset: "brief", every: "5m" }), /15 minutes/);
+    assert.equal(saved.length, 1);
+    assert.throws(() => store.remove("triage"), /deck\.json/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("Routines: a team routine without \"enabled\" stays off (deck.json routines are opt-in); one you create is on", () => {
