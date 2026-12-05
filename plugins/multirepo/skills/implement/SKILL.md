@@ -72,7 +72,7 @@ The board finds the ticket's PRs by its branch too (every few minutes, in the re
 
 ### Following the team's policy
 
-When the team's Factory policy is on (`factory.json` `enabled`), it decides the gates, not this skill's own rules. Don't read the policy and interpret it yourself: ask `decide` at each gate and do what it says. `--run` is this run's mode (step 0). Pass `--can-ask yes` when `AskUserQuestion` is in your tools (in a dashboard run it becomes a question card someone can answer later), else `no`.
+When the team's Factory policy is on (`factory.json` `enabled`), it decides the gates, not this skill's own rules. Don't read the policy and interpret it yourself: ask `decide` at each gate and do what it says. `--run` is this run's mode (step 0). Pass `--can-ask yes` when `AskUserQuestion` is in your tools (in a dashboard run it becomes a question card someone can answer later), else `no`; an autonomous run always passes `no`. A gate the policy keeps for a person (`stop`, or a rejection) still stops an autonomous run: record why on the ticket and end without a question.
 
 | `action` | Do |
 |---|---|
@@ -289,7 +289,7 @@ Each runs only when available; none blocks the run.
 4. **Hand off; never end on a list of next steps** (a run that ends "now run commit and pr" reads as done while the work is uncommitted).
    - **The pre-PR gate first**: `decide --gate prePr`. `pass`: commit and open PRs as autonomous does. `ask`: the question below, leading with its reason. `stop`: commit nothing more, stop as the table says (the work stays in WORKROOT). `own-rules`: as follows.
    - **Interactive**: `AskUserQuestion` "Next step": **Commit and open PRs** (recommended) / **Commit only** / **Not yet** (give WORKROOT and the commands for later).
-   - **Autonomous**: `/multirepo:commit --auto --root <WORKROOT> --ticket <TICKET>`, then `/multirepo:pr --root <WORKROOT>`: request Copilot where possible, PR links on the ticket, no question.
+   - **Autonomous**: `/multirepo:commit --auto --root <WORKROOT> --ticket <TICKET>`, then `/multirepo:pr --root <WORKROOT> --no-merge`: request Copilot where possible, PR links on the ticket, no question. Never let this call merge: merging waits for the merge gate below.
    - **Then the review guide**, once the PRs are open, when `stage-on --stage guide --ticket <ID>` says `on: true` (no policy on: autonomous runs it, interactive offers it): `/multirepo:review-guide <each PR> --ticket <TICKET> --root <WORKROOT>`, with what review, the security stage and QA found in its risk section. It posts a guide on each PR for its reviewers; a failure is recorded and never blocks the PR.
    - **Then the merge gate**: `decide --gate merge`. `handoff` (or `skip`/`own-rules`): record it pending and end, without `done`; whoever the policy names merges, and the board closes the ticket once every PR is merged. `approver`: the Approver rates the PRs and, only when the policy enforces it, approves and merges them; otherwise a person does. This run doesn't merge on its own say-so: only the Approver (when enforced) or a merge step the team's CLAUDE.md / AGENTS.md names for this gate does. Autonomous: whatever is left open ends the run with a PR watch block, never a question; a PR waiting for a person carries the hold label.
    - When this conversation isn't in the worktree, say so and give `cd <WORKROOT>` for a session whose history sits with the code.

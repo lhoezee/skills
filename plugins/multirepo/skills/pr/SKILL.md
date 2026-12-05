@@ -1,7 +1,7 @@
 ---
 name: pr
 description: Open pull requests for every repo a ticket touched (in dependency order, cross-linked, ticket in the title), update the ticket in Linear, Jira or GitHub Issues, and optionally request a Copilot review and watch the PRs, fixing valid review feedback, replying to and resolving threads, and keeping branches current until they merge. Use whenever the user wants to open PRs, "ship this", "raise the PRs", "push and open a PR", request a Copilot review on a PR, or watch / babysit / monitor existing PRs until merge, even if they don't say "pr".
-argument-hint: "[--draft] [--root <dir>] [--auto-merge] [--monitor <pr-url> [<pr-url> ...]]"
+argument-hint: "[--draft] [--root <dir>] [--auto-merge | --no-merge] [--monitor <pr-url> [<pr-url> ...]]"
 ---
 
 # Pull requests
@@ -18,6 +18,7 @@ Open PRs with the GitHub CLI for every repo that has commits on the ticket branc
 /pr --root worktrees/ENG-123      # the work lives somewhere other than the current folder
 /pr --monitor <url> [<url> ...]   # skip creation; watch existing PRs (Copilot optional)
 /pr --auto-merge ...              # also merge each PR once it's fully green (off by default)
+/pr --no-merge ...                # never merge, even where CLAUDE.md makes auto-merge the default (implement, before its merge gate)
 ```
 
 - `--root <dir>`: the workspace or worktree holding the work. Default: the current folder's workspace. Needed when the session runs from the main workspace but the code is in a worktree; otherwise every repo there looks clean and the "has commits" check fails.
@@ -111,7 +112,7 @@ Ask **once**; the answer covers every PR:
 - **Watch only**: the same, without requesting Copilot.
 - **Just create**: report the PRs and stop.
 
-Autonomous callers (an `implement` run in auto mode, or no one to ask): never ask; open the PRs, request Copilot where possible, and watch them: in a dashboard run, run one cycle and end with the watch block (Headless, below); elsewhere, one status check. Merge only with `--auto-merge` (or when CLAUDE.md makes it the team's default).
+Autonomous callers (an `implement` run in auto mode, or no one to ask): never ask; open the PRs, request Copilot where possible, and watch them: in a dashboard run, run one cycle and end with the watch block (Headless, below); elsewhere, one status check. Merge only with `--auto-merge` (or when CLAUDE.md makes it the team's default), and never with `--no-merge`, which `implement` passes so nothing merges before its merge gate.
 
 In a terminal session, follow up by asking how often to check (every 5 / **10 (recommended)** / 15 minutes; longer means fewer cycles and fewer tokens). In a dashboard run, don't ask: the dashboard checks for free.
 
@@ -177,13 +178,13 @@ Step 3 — Act on new review comments (the heart of the cycle):
 Step 4 — Keep the branch current:
   gh api repos/<OWNER>/<NAME>/compare/<BASE>...<HEAD> --jq .behind_by
   > 0 → gh pr update-branch <N> -R <REPO>; record "🔄 updated"; don't merge this cycle.
-  update-branch refuses on a conflict (mergeable == CONFLICTING): in <DIR>, git -C <DIR> fetch origin <BASE>, git -C <DIR> merge --no-edit origin/<BASE>.
+  update-branch refuses on a conflict (mergeable == CONFLICTING): first bring <DIR> level with the PR's head (an earlier update-branch or someone else may have pushed): git -C <DIR> pull --no-rebase origin <HEAD_BRANCH>. That fails → add the hold label, comment why, record "🛑 needs a person". Then git -C <DIR> fetch origin <BASE>, git -C <DIR> merge --no-edit origin/<BASE>.
     A conflict you can resolve with certainty (a lockfile, a docs line, two independent additions): resolve it, commit, push, record "🔀 conflict resolved".
     Anything else: git -C <DIR> merge --abort, comment what conflicts, add the hold label (needs-human unless CLAUDE.md names another), record "🛑 needs a person".
 
 Step 5 — Merge (only when auto-merge is on):
   - Never in a cycle that pushed a fix or updated the branch (Steps 3–4): the readiness from Step 2 belongs to the old head. Record "⏳ re-check" and let the next cycle judge the new commit.
-  - Otherwise re-read readiness right before merging (gh pr view <N> -R <REPO> --json headRefOid,reviewDecision,mergeable,statusCheckRollup) and merge only if headRefOid is still the one Step 2 saw and every gate condition holds for it.
+  - Otherwise re-read readiness right before merging (gh pr view <N> -R <REPO> --json headRefOid,reviewDecision,mergeable,statusCheckRollup,labels) and merge only if headRefOid is still the one Step 2 saw, no hold label has been added since, and every gate condition holds for it. (--match-head-commit catches a new commit, not a new label.)
   - Resolve any straggler threads (same queries, isResolved==false), then bind the merge to that verified commit:
       gh pr merge <N> -R <REPO> --squash --delete-branch --match-head-commit <headRefOid>     (or --merge if the repo disallows squash)
     and record "✅ merged". GitHub refuses it if the head moved meanwhile.

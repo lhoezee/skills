@@ -545,8 +545,6 @@ export class RunManager {
     if (!REPLYABLE.has(meta.status)) throw httpError(409, `Can't reply to a ${meta.status} run.`);
     const busy = this.terminalBusy(meta);
     if (busy) throw httpError(409, busy);
-    // Someone answered (or this is the queue going out): the dashboard's own answer is no longer needed.
-    if ((meta.queued || []).some((q) => q.auto)) meta.queued = meta.queued!.filter((q) => !q.auto);
     if (opts.budgetUsd !== undefined) meta.budgetUsd = opts.budgetUsd;
     if (opts.model !== undefined && opts.model !== meta.model) {
       meta.model = opts.model;
@@ -555,6 +553,9 @@ export class RunManager {
     }
     const files = this._claim(id, ids);
     this._turn(meta, text || "See the attached files.", files);
+    // Someone answered (or this is the queue going out): the dashboard's own answer is no longer needed,
+    // once the turn has started. A turn that couldn't start keeps it, to be sent again.
+    if (this.live.has(id) && (meta.queued || []).some((q) => q.auto)) { meta.queued = meta.queued!.filter((q) => !q.auto); this._save(meta); }
     return meta;
   }
 
@@ -670,6 +671,8 @@ export class RunManager {
     }
     meta.autoAnswered += 1;
     meta.flagged = true;
+    // Now it waits for a person: auto-send would otherwise send a queued message over the question.
+    meta.queueAutoSend = false;
   }
 
   /** Send the queue as the next turn if the run is idle and the limits allow it; otherwise say why it's held. */
@@ -1329,7 +1332,7 @@ export function drainable(meta: Pick<RunMeta, "status" | "queued" | "queueAutoSe
  * The dashboard's answer when an autonomous run asks a question anyway (once per run: RunManager._autonomousQuestion).
  * Queued as an `auto` message, so it goes out under the same limits as a reply.
  */
-export const AUTONOMOUS_ANSWER = "No one is available to answer: this is an autonomous run. Choose the option you'd recommend, record the decision and why on the ticket or PR, and carry on.";
+export const AUTONOMOUS_ANSWER = "No one is available to answer: this is an autonomous run. Choose the option you'd recommend, record the decision and why on the ticket or PR, and carry on. If the team's policy keeps this step for a person (a Factory gate that says stop, or a rejected one), don't work around it: record why on the ticket and end the run there, without a question.";
 
 /** Leads a queue auto-sent over an open question. */
 export const QUEUED_OVER_QUESTION = "(Sent from my queue: I typed this before you asked your question, so it isn't my answer. Work on this first, then ask your question again when you're done.)";
