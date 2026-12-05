@@ -9,7 +9,7 @@ import { SmallScreenService } from '../../core/small-screen';
 import { dur, lsGet, lsSet, pct } from '../../core/util';
 import { PageHeaderComponent } from '../../shared/page-header.component';
 import { RunRowComponent } from '../../shared/run-row.component';
-import { filterRuns, MANUAL_RUNS, routineOf, toReview, unrated } from '../../shared/run-status';
+import { filterRuns, MANUAL_RUNS, routineOf, toReview, unrated, watching } from '../../shared/run-status';
 import { QuestionDock } from './question-dock';
 import { RunDetailComponent } from './run-detail.component';
 import { RunQuestionsComponent } from './run-questions.component';
@@ -23,6 +23,7 @@ const CHIPS: { key: string; label: string; test: (r: RunMeta, data: DataService)
   { key: 'flagged', label: 'Flagged', test: (r) => !!r.flagged },
   { key: 'running', label: 'Running', test: (r) => r.status === 'running' },
   { key: 'waiting', label: 'Needs answer', test: (r, data) => data.needsAnswer(r) },
+  { key: 'watching', label: 'Watching', test: (r) => r.status !== 'running' && r.status !== 'waiting' && watching(r) },
   { key: 'review', label: 'To review', test: (r) => toReview(r) },
   { key: 'succeeded', label: 'Done', test: (r) => r.status === 'succeeded' },
   { key: 'failed', label: 'Failed', test: (r) => r.status === 'failed' || r.status === 'interrupted' },
@@ -30,8 +31,13 @@ const CHIPS: { key: string; label: string; test: (r: RunMeta, data: DataService)
   { key: 'handedOff', label: 'In terminal', test: (r) => r.status === 'handedOff' },
   { key: 'unrated', label: 'Unrated', test: (r) => unrated(r) },
 ];
-const FOCUS = ['flagged', 'running', 'waiting', 'review'];
+/** What's being worked on now: flagged, running, waiting for an answer, or watching something (a PR, CI). Finished runs aren't in it, rated or not. */
+const FOCUS = ['flagged', 'running', 'waiting', 'watching'];
+/** Focus before it dropped "To review": a saved or bookmarked old Focus opens as today's. */
+const OLD_FOCUS = ['flagged', 'running', 'waiting', 'review'];
 const KEYS = new Set(CHIPS.map((c) => c.key));
+/** The last "Autonomous only" choice, used when the URL has no ?autonomous=. */
+const AUTONOMOUS_KEY = 'dash.runs.autonomous';
 /** The left column's widths (localStorage) and limits; SPLIT_PX is .split's width in runs.component.scss. */
 const HISTORY_W_KEY = 'dash.runs.historyWidth';
 const ASKING_W_KEY = 'dash.runs.questionsShare';
@@ -43,7 +49,11 @@ const ASKING_W_DEFAULT = 0.5;
 const LEFT_MIN_PX = 280;
 const RUN_MIN_PX = 420;
 const SPLIT_PX = 16;
-const parse = (s: string | null | undefined) => new Set(String(s || '').split(',').map((x) => x.trim()).filter((x) => KEYS.has(x)));
+const parse = (s: string | null | undefined) => {
+  const keys = String(s || '').split(',').map((x) => x.trim());
+  if (keys.length === OLD_FOCUS.length && OLD_FOCUS.every((k) => keys.includes(k))) return new Set(FOCUS);
+  return new Set(keys.filter((x) => KEYS.has(x)));
+};
 
 @Component({
   selector: 'dash-runs',
@@ -81,7 +91,7 @@ const parse = (s: string | null | undefined) => new Set(String(s || '').split(',
           }
           @if (!folded) {
           <div class="chips" role="group" aria-label="Filter runs by status">
-            <button type="button" class="chip preset" [class.on]="isFocus()" (click)="setFilter(isFocus() ? [] : focus)" title="Only what needs you now: flagged, running, waiting for an answer, and finished in the last day but not rated yet">Focus</button>
+            <button type="button" class="chip preset" [class.on]="isFocus()" (click)="setFilter(isFocus() ? [] : focus)" title="Only what's being worked on now: flagged, running, waiting for an answer, or watching a PR or a check">Focus</button>
             <button type="button" class="chip" [class.on]="!selected().size" (click)="setFilter([])">All</button>
             <span class="sep"></span>
             @for (c of chips(); track c.key) {
@@ -93,6 +103,8 @@ const parse = (s: string | null | undefined) => new Set(String(s || '').split(',
           <div class="list-filters">
             <input type="search" class="run-search" placeholder="Search titles…" aria-label="Search runs by title or ticket"
               [value]="q()" (input)="setQuery($any($event.target).value)" (keydown.escape)="setQuery('')" />
+            <button type="button" class="chip" [class.on]="autonomous()" [attr.aria-pressed]="autonomous()" (click)="setAutonomous(!autonomous())"
+              title="Only runs that decide on their own, without asking (implement --auto, the Factory in autonomous mode)">Autonomous only</button>
             <label for="routine-filter">Started by</label>
             <select id="routine-filter" [value]="routine()" (change)="setRoutine($any($event.target).value)">
               <option value="" [selected]="!routine()">All runs</option>
@@ -106,7 +118,7 @@ const parse = (s: string | null | undefined) => new Set(String(s || '').split(',
           </div>
           <div class="panel-b runs-list">
             @for (r of list(); track r.id) { <dash-run-row [run]="r" [selected]="r.id === selectedId()" [keepQuery]="true" /> }
-            @empty { <div class="empty">{{ q() || routine() ? 'No runs match.' : selected().size ? 'Nothing here right now.' : 'No runs yet.' }}</div> }
+            @empty { <div class="empty">{{ q() || routine() || autonomous() ? 'No runs match.' : selected().size ? 'Nothing here right now.' : 'No runs yet.' }}</div> }
           </div>
           }
         </div>
@@ -216,7 +228,9 @@ export class RunsComponent {
     return [...byId].map(([id, label]) => ({ id, label }));
   });
   /** The runs the status chips count and filter: narrowed by "Started by" and the search. */
-  private readonly scoped = computed(() => filterRuns(this.data.activityRuns(), { routine: this.routine(), q: this.q() }));
+  /** "Autonomous only" (?autonomous=1); without it in the URL, the last choice. */
+  readonly autonomous = computed(() => (this.query().get('autonomous') ?? lsGet(AUTONOMOUS_KEY, '')) === '1');
+  private readonly scoped = computed(() => filterRuns(this.data.activityRuns(), { routine: this.routine(), q: this.q(), autonomous: this.autonomous() }));
 
   readonly selectedId = computed(() => this.id() || null);
   readonly list = computed(() => {
@@ -336,6 +350,12 @@ export class RunsComponent {
   setQuery(q: string): void {
     this.q.set(q);
     this.router.navigate([], { relativeTo: this.route, queryParams: { q: q.trim() ? q : null }, queryParamsHandling: 'merge', replaceUrl: true });
+  }
+
+  /** Kept in localStorage and the URL, like the status chips. */
+  setAutonomous(on: boolean): void {
+    lsSet(AUTONOMOUS_KEY, on ? '1' : '');
+    this.router.navigate([], { relativeTo: this.route, queryParams: { autonomous: on ? '1' : null }, queryParamsHandling: 'merge', replaceUrl: true });
   }
 
   /** Keeps the choice in localStorage and the URL (bookmarkable). The open run stays open even if filtered out. */
