@@ -49,6 +49,8 @@ A="${CLAUDE_PLUGIN_ROOT}/scripts/approver.mjs"
 | `stop` | Comment `reason` on the ticket and end the run: it waits for a person on the Factory page |
 | `handoff` | The merge gate: a person merges. Say so, with the assessment, and end |
 
+**Autonomous runs** (`--can-ask no`) never turn `ask` into a question. At the merge gate, `ask`, `stop` and `handoff` all mean a person decides: add the team's hold label (`needs-human` unless CLAUDE.md / AGENTS.md names another) to each PR with the reason and the assessment as a comment, and end with a PR watch block for them, so they stay current and reviewed until the person merges or releases them. Before a PR exists, `stop` stops as above.
+
 ## Rules for the Approver
 
 - Never approve or merge any other way than through `assess`: it checks the identity, the conditions and the policy, and leaves the audit trail.

@@ -111,7 +111,7 @@ Ask **once**; the answer covers every PR:
 - **Watch only**: the same, without requesting Copilot.
 - **Just create**: report the PRs and stop.
 
-Autonomous callers (an `implement` run in auto mode, or no one to ask): don't ask; open the PRs, request Copilot where possible, do one status check, and stop. Never merge.
+Autonomous callers (an `implement` run in auto mode, or no one to ask): never ask; open the PRs, request Copilot where possible, and watch them: in a dashboard run, run one cycle and end with the watch block (Headless, below); elsewhere, one status check. Merge only with `--auto-merge` (or when CLAUDE.md makes it the team's default).
 
 In a terminal session, follow up by asking how often to check (every 5 / **10 (recommended)** / 15 minutes; longer means fewer cycles and fewer tokens). In a dashboard run, don't ask: the dashboard checks for free.
 
@@ -135,8 +135,9 @@ What each cycle reports against, and what `--auto-merge` requires in full:
 
 1. **Approvals**: `reviewDecision == "APPROVED"`, or the repo requires no reviews (`reviewDecision` empty) and no reviewer, Copilot included, is at `CHANGES_REQUESTED`.
 2. **Checks**: every required check passed; none failing or pending. Don't name specific checks; whatever the repo requires is the bar.
-3. **No open action items**: every actionable thread has a reply from the authenticated user.
+3. **No open action items**: every actionable thread has a reply from the authenticated user and is resolved. A requested bot review (Copilot) that hasn't arrived by the time the checks pass doesn't block when CLAUDE.md says bot reviews are optional (its credits can run out); one that did arrive must be answered like any other.
 4. **Current and mergeable**: `behind_by == 0` from the compare API (not `mergeStateStatus`, which only says `BEHIND` when branch protection requires up-to-date branches) and `mergeable == MERGEABLE`.
+5. **No hold label**: `hold`, `needs-human`, `do-not-merge`, or whatever CLAUDE.md names. A held PR is still kept current and its threads answered, so it's mergeable the moment a person releases it.
 
 ### The cycle
 
@@ -152,11 +153,12 @@ Step 1 — Still open? gh pr view <N> -R <REPO> --json state -q .state
   MERGED or CLOSED → done for this PR; skip to the table.
 
 Step 2 — Readiness, in one call:
-  gh pr view <N> -R <REPO> --json reviewDecision,mergeable,mergeStateStatus,latestReviews,statusCheckRollup,baseRefName,headRefName,headRefOid
+  gh pr view <N> -R <REPO> --json reviewDecision,mergeable,mergeStateStatus,latestReviews,statusCheckRollup,baseRefName,headRefName,headRefOid,labels
   statusCheckRollup mixes two kinds: check runs (result in `conclusion`, progress in `status`) and legacy status contexts (`__typename` StatusContext, result in `state`: SUCCESS / PENDING / EXPECTED / FAILURE / ERROR). Read a check's result as `conclusion // state`.
   checks: ❌ if any result is FAILURE/ERROR/TIMED_OUT/CANCELLED/ACTION_REQUIRED/STARTUP_FAILURE; ⏳ if any is QUEUED/IN_PROGRESS/PENDING/EXPECTED or has no result yet; ✅ if all SUCCESS/NEUTRAL/SKIPPED; — if none.
   copilot: a latest review by a login containing "copilot": CHANGES_REQUESTED → ⚠️; COMMENTED/APPROVED → ✅; none → ⏳.
   Remember headRefOid: these results belong to that commit only.
+  labels: a hold label (merge gate item 5) → never merge it this cycle; still do Steps 3 and 4.
 
 Step 3 — Act on new review comments (the heart of the cycle):
   gh api --paginate repos/<REPO>/pulls/<N>/comments   (inline threads; --paginate, or a busy PR's later comments are missed)
@@ -175,6 +177,9 @@ Step 3 — Act on new review comments (the heart of the cycle):
 Step 4 — Keep the branch current:
   gh api repos/<OWNER>/<NAME>/compare/<BASE>...<HEAD> --jq .behind_by
   > 0 → gh pr update-branch <N> -R <REPO>; record "🔄 updated"; don't merge this cycle.
+  update-branch refuses on a conflict (mergeable == CONFLICTING): in <DIR>, git -C <DIR> fetch origin <BASE>, git -C <DIR> merge --no-edit origin/<BASE>.
+    A conflict you can resolve with certainty (a lockfile, a docs line, two independent additions): resolve it, commit, push, record "🔀 conflict resolved".
+    Anything else: git -C <DIR> merge --abort, comment what conflicts, add the hold label (needs-human unless CLAUDE.md names another), record "🛑 needs a person".
 
 Step 5 — Merge (only when auto-merge is on):
   - Never in a cycle that pushed a fix or updated the branch (Steps 3–4): the readiness from Step 2 belongs to the old head. Record "⏳ re-check" and let the next cycle judge the new commit.
