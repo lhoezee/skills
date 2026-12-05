@@ -1,7 +1,8 @@
 // A fake claude for tests that run real turns through RunManager (run-queue, remote-link-client).
 // Each turn writes its prompt to a log and ends with a result. A prompt containing "slow" keeps
 // the turn open for a moment, so messages can be queued while it works; "slow ask" ends the turn
-// with a question. Not a test file itself (no .test.ts): node --test doesn't run it.
+// with a question (every turn does while alwaysAsk(true) is on). Not a test file itself (no .test.ts):
+// node --test doesn't run it.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -18,7 +19,7 @@ import fs from "node:fs";
 const a = process.argv.slice(2);
 const prompt = a[a.indexOf("-p") + 1] || "";
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(prompt) + "\\n");
-const result = prompt.includes("slow ask") ? 'Which one? <<QUESTION>>{"questions":[{"question":"Which?","header":"Pick","multiSelect":false,"options":[{"label":"A","description":""}]}]}<</QUESTION>>' : "done";
+const result = prompt.includes("slow ask") || fs.existsSync(${JSON.stringify(path.join(dir, "always-ask"))}) ? 'Which one? <<QUESTION>>{"questions":[{"question":"Which?","header":"Pick","multiSelect":false,"options":[{"label":"A","description":""}]}]}<</QUESTION>>' : "done";
 setTimeout(() => {
   console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result, total_cost_usd: 0, num_turns: 1 }));
   process.exit(0);
@@ -38,6 +39,12 @@ setTimeout(() => {
     /** Every prompt the fake was given, in order (one may stop at a newline: cmd.exe cuts arguments there). */
     prompts(): string[] {
       try { return fs.readFileSync(log, "utf-8").split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; }
+    },
+    /** Every turn ends with a question while this is on (e.g. one that asks again after it was answered). */
+    alwaysAsk(on: boolean) {
+      const f = path.join(dir, "always-ask");
+      if (on) fs.writeFileSync(f, "");
+      else fs.rmSync(f, { force: true });
     },
     cleanup() { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} },
   };

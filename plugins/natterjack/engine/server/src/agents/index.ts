@@ -110,4 +110,4 @@ export async function agentStatuses(force = false): Promise<AgentStatus[]> {
   }))));
 }
 
-export { agentHeadlessRules, keepRunningRule, loopRules, outputsRule, clip, withRules } from "./util.ts";
+export { AUTONOMOUS_RULE, agentHeadlessRules, keepRunningRule, loopRules, outputsRule, clip, withRules } from "./util.ts";

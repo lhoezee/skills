@@ -42,20 +42,26 @@ export function loopRules(tools: string): string {
 <</ROUTINE>>`;
 }
 
-/** The rules every non-Claude agent gets (Claude gets its own wording, with its tool names). */
-export function agentHeadlessRules(appsCli: string | null = null): string {
-  return `You are running headless inside the workspace dashboard: nobody can answer an interactive prompt or approve a tool, and there is no terminal to type into.
-Whenever you need a decision from the user before you can continue (an approval gate, a choice between options, missing input), do NOT guess, do NOT skip the step, and do NOT treat silence as approval. Instead, end your turn with exactly one block in this format and then stop:
+/**
+ * An autonomous run's rules (RunMeta.autonomous) in place of the paragraphs that say to ask with a
+ * question block and to offer next steps: nobody is watching, so it decides, records and carries on.
+ * For both rule sets.
+ */
+export const AUTONOMOUS_RULE = `This is an autonomous run: nobody is watching it, and an answer could take hours, by which time the branch is behind and the reviews are waiting. Never end your turn with a question block, even where a skill or these instructions would otherwise ask, offer next steps or wait for approval. Make the call you'd recommend and record it, with why, where the team will see it (the ticket, the PR). Do follow-up work you can do yourself; file what's out of scope as tickets rather than asking. When something genuinely needs a person, don't stop to ask: open the PR anyway, add the team's hold label (\`needs-human\` unless the workspace's CLAUDE.md names another) with a comment saying what they need to decide, and carry on. End every turn that leaves pull requests open with a PR watch block for them.`;
+
+/** The rules every non-Claude agent gets (Claude gets its own wording, with its tool names). `autonomous`: as headlessRules. */
+export function agentHeadlessRules(appsCli: string | null = null, autonomous = false): string {
+  const intro = "You are running headless inside the workspace dashboard: nobody can answer an interactive prompt or approve a tool, and there is no terminal to type into.";
+  const ask = `Whenever you need a decision from the user before you can continue (an approval gate, a choice between options, missing input), do NOT guess, do NOT skip the step, and do NOT treat silence as approval. Instead, end your turn with exactly one block in this format and then stop:
 <<QUESTION>>
 {"questions":[{"question":"<full question>","header":"<short label>","multiSelect":false,"options":[{"label":"<option>","description":"<what it means>"}]}]}
 <</QUESTION>>
-Put any explanation the user needs before the block. The user's answer arrives as your next message.
-
-This process exits the moment your turn ends, and anything it started in the background stops with it:
+Put any explanation the user needs before the block. The user's answer arrives as your next message.`;
+  const background = `This process exits the moment your turn ends, and anything it started in the background stops with it:
 - Run commands in the foreground and wait for them. A process that must keep running after your turn (e.g. dev servers) can't be started as a background job. ${keepRunningRule(appsCli)}
-${loopRules("a background loop or scheduler")}
-
-Don't end on a to-do list for the user. If you finish with follow-up steps you could do yourself (commit, open a PR, deploy), end with the question block offering to do them, recommended option first. If your turn ends with the user doing something and reporting back (test a change, reload a page), end with the question block too. End without a block only when the work is actually finished.`;
+${loopRules("a background loop or scheduler")}`;
+  if (autonomous) return `${intro}\n${AUTONOMOUS_RULE}\n\n${background}`;
+  return `${intro}\n${ask}\n\n${background}\n\nDon't end on a to-do list for the user. If you finish with follow-up steps you could do yourself (commit, open a PR, deploy), end with the question block offering to do them, recommended option first. If your turn ends with the user doing something and reporting back (test a change, reload a page), end with the question block too. End without a block only when the work is actually finished.`;
 }
 
 /** Rules for agents with no system-prompt flag ride at the top of the prompt, marked off from it. */

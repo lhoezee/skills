@@ -32,7 +32,7 @@ import { implementTicket } from "../../shared/run-ticket.ts";
 import { codeRanges, findBlock, stripBlock } from "../../shared/blocks.ts";
 import { formatMinutes, parseDuration } from "../../shared/loops.ts";
 import { checkRoutine } from "./routines.ts";
-import { agentHeadlessRules, agentOf, keepRunningRule, loopRules, outputsRule, type ParseState, type TurnInput } from "./agents/index.ts";
+import { AUTONOMOUS_RULE, agentHeadlessRules, agentOf, keepRunningRule, loopRules, outputsRule, type ParseState, type TurnInput } from "./agents/index.ts";
 import { LOCAL_MODEL_RULE, isRoutedId } from "./models/routes.ts";
 import { expandSlash } from "./agents/skills.ts";
 import { promptWithAttachments, type Attachments } from "./attachments.ts";
@@ -84,24 +84,26 @@ export const REPLYABLE = new Set(BETWEEN_TURNS);
 /** Finished for the purposes of stats and verdicts. */
 const SETTLED = new Set(["waiting", "succeeded", "failed", "cancelled", "interrupted", "handedOff"]);
 
-/** Claude's headless rules. `appsCli`: the command for bin/dashboard.mjs when the dashboard can start apps (keepRunningRule). */
-export function headlessRules(appsCli: string | null = null): string {
-  return `You are running headless inside the workspace dashboard (claude -p). The AskUserQuestion tool is not available and there is no terminal to type into.
-Whenever you would call AskUserQuestion, or you otherwise need a decision from the user before you can continue (an approval gate, a choice between options, missing input), do NOT guess, do NOT skip the step, and do NOT treat silence as approval. Instead, end your turn with exactly one block in this format and then stop:
+/**
+ * Claude's headless rules. `appsCli`: the command for bin/dashboard.mjs when the dashboard can start apps (keepRunningRule).
+ * `autonomous`: nobody answers (RunMeta.autonomous): AUTONOMOUS_RULE replaces the paragraphs that say to ask.
+ */
+export function headlessRules(appsCli: string | null = null, autonomous = false): string {
+  const intro = "You are running headless inside the workspace dashboard (claude -p). The AskUserQuestion tool is not available and there is no terminal to type into.";
+  const ask = `Whenever you would call AskUserQuestion, or you otherwise need a decision from the user before you can continue (an approval gate, a choice between options, missing input), do NOT guess, do NOT skip the step, and do NOT treat silence as approval. Instead, end your turn with exactly one block in this format and then stop:
 <<QUESTION>>
 {"questions":[{"question":"<full question>","header":"<short label>","multiSelect":false,"options":[{"label":"<option>","description":"<what it means>"}]}]}
 <</QUESTION>>
-Put any explanation the user needs before the block. The user's answer arrives as your next message. Approval gates must always be surfaced this way, never bypassed. Skills that say to use AskUserQuestion mean this block here.
-
-Background work does not survive here. This process exits the moment your turn ends, and everything it started in the background is killed with it; no task notification will re-invoke you after that.
+Put any explanation the user needs before the block. The user's answer arrives as your next message. Approval gates must always be surfaced this way, never bypassed. Skills that say to use AskUserQuestion mean this block here.`;
+  const background = `Background work does not survive here. This process exits the moment your turn ends, and everything it started in the background is killed with it; no task notification will re-invoke you after that.
 So, overriding any skill or instruction that says otherwise (for example a code-review skill, or "run_in_background: true"):
 - Never run anything in the background, and never plan to "wait for a notification". On Bash, leave run_in_background unset. On the Agent tool, always pass run_in_background: false explicitly: Agent runs in the background by default, so leaving it out backgrounds the subagent. Subagents are fine this way: the call blocks and returns the subagent's report. Continuing an agent with SendMessage resumes it in the background, so to follow up with a finished agent, start a new foreground Agent call and give it the context instead.
 - Run long commands in the foreground and wait for them, with a Bash timeout of up to 600000 ms. If one needs longer than 10 minutes, tell the user it has to continue in a terminal.
 - A process that must keep running after your turn (e.g. dev servers) cannot be started as a background task: it dies when this process exits. ${keepRunningRule(appsCli)}
 - Never tell the user a background task is still running at the end of your turn; it will not be. Only a process you started detached (above) is still running, and only if you checked it came up.
-${loopRules("CronCreate, ScheduleWakeup, Monitor or /loop")}
-
-Don't end on a to-do list for the user. If you finish with follow-up steps you could do yourself (commit, open a PR, deploy, publish, update the ticket), end with the question block offering to do them, recommended option first, instead of listing them as "next steps". Otherwise the dashboard shows the run as Done while work is still waiting.
+${loopRules("CronCreate, ScheduleWakeup, Monitor or /loop")}`;
+  if (autonomous) return `${intro}\n${AUTONOMOUS_RULE}\n\n${background}`;
+  return `${intro}\n${ask}\n\n${background}\n\nDon't end on a to-do list for the user. If you finish with follow-up steps you could do yourself (commit, open a PR, deploy, publish, update the ticket), end with the question block offering to do them, recommended option first, instead of listing them as "next steps". Otherwise the dashboard shows the run as Done while work is still waiting.
 
 The same goes for handing work back: if your turn ends with the user doing something and reporting back (test a change, reload a page, add a secret, check an email, try again), end with the question block too, e.g. "How did it go?" with options like "It worked", "It failed (I'll paste the error)" and "Still testing". End without a block only when the work is actually finished.`;
 }
@@ -131,6 +133,8 @@ export interface StartSpec {
   addDirs?: string[];
   /** The agent CLI that runs it (agents/): "claude" (the default), "copilot", "codex". */
   agent?: string;
+  /** Nobody answers its questions (RunMeta.autonomous). */
+  autonomous?: boolean;
 }
 
 /**
@@ -322,6 +326,7 @@ export class RunManager {
       extraPrompt: spec.extraPrompt || null,
       addDirs: spec.addDirs && spec.addDirs.length ? spec.addDirs : undefined,
       agent: agentOf(spec.agent).id,
+      ...(spec.autonomous ? { autonomous: true } : {}),
       status: "running",
       startedAt: new Date().toISOString(),
       endedAt: null,
@@ -540,6 +545,8 @@ export class RunManager {
     if (!REPLYABLE.has(meta.status)) throw httpError(409, `Can't reply to a ${meta.status} run.`);
     const busy = this.terminalBusy(meta);
     if (busy) throw httpError(409, busy);
+    // Someone answered (or this is the queue going out): the dashboard's own answer is no longer needed.
+    if ((meta.queued || []).some((q) => q.auto)) meta.queued = meta.queued!.filter((q) => !q.auto);
     if (opts.budgetUsd !== undefined) meta.budgetUsd = opts.budgetUsd;
     if (opts.model !== undefined && opts.model !== meta.model) {
       meta.model = opts.model;
@@ -618,8 +625,11 @@ export class RunManager {
     const meta = this.get(id);
     if (!meta) throw httpError(404, "Unknown run");
     if (!meta.queued || !meta.queued.length) throw httpError(409, "Nothing is queued.");
-    // Sent while a question is open (auto-send), say so: Claude shouldn't read it as the answer.
-    const text = (meta.status === "waiting" ? QUEUED_OVER_QUESTION + "\n\n" : "") + queuedText(meta.queued);
+    // Sent while a question is open (auto-send), say so: Claude shouldn't read it as the answer. Unless
+    // the dashboard's own answer to an autonomous run's question is in it: that is the answer, and goes first.
+    const auto = meta.queued.filter((q) => q.auto);
+    const text = auto.length ? queuedText([...auto, ...meta.queued.filter((q) => !q.auto)])
+      : (meta.status === "waiting" ? QUEUED_OVER_QUESTION + "\n\n" : "") + queuedText(meta.queued);
     const sent = this.reply(id, text, opts); // throws, leaving the queue as it was, if the run can't take a reply
     // The agent couldn't be started (the run failed on the spot): nothing went out, so the
     // queue stays, held (not retried) until it's sent by hand. A blocker from before (a run or
@@ -639,6 +649,27 @@ export class RunManager {
     const meta = live ? live.meta : this.get(id);
     if (!meta) throw httpError(404, "Unknown run");
     return meta;
+  }
+
+  /**
+   * An autonomous run ended its turn with a question anyway (finish(), status already "waiting").
+   * The first time, the dashboard answers it: AUTONOMOUS_ANSWER is queued as an `auto` message,
+   * which finish() then sends like any queue (same limits; held and retried while one blocks).
+   * The question stays in the transcript as a divider. After that, a question waits for a person
+   * as any run's does, with the run flagged so the inbox shows it.
+   */
+  private _autonomousQuestion(meta: RunMeta, question: Question[]) {
+    if (!meta.autoAnswered) {
+      meta.autoAnswered = 1;
+      const asked = question.map((q) => q.question).filter(Boolean).join(" / ");
+      const at = new Date().toISOString();
+      this._append(meta, { type: "divider", text: `Autonomous run: it asked "${asked}" and was told to decide for itself`, uuid: crypto.randomUUID(), timestamp: at });
+      (meta.queued || (meta.queued = [])).push({ id: crypto.randomBytes(4).toString("hex"), text: AUTONOMOUS_ANSWER, at, auto: true });
+      meta.queueBlocked = null;
+      return;
+    }
+    meta.autoAnswered += 1;
+    meta.flagged = true;
   }
 
   /** Send the queue as the next turn if the run is idle and the limits allow it; otherwise say why it's held. */
@@ -705,9 +736,10 @@ export class RunManager {
     }
     const meta = this.get(id);
     if (meta && meta.status === "waiting") {
-      // No process is alive while a run waits; cancelling just drops the question.
+      // No process is alive while a run waits; cancelling just drops the question (and the dashboard's answer to it).
       meta.status = "cancelled";
       meta.question = null;
+      if ((meta.queued || []).some((q) => q.auto)) meta.queued = meta.queued!.filter((q) => !q.auto);
       this._save(meta);
       return true;
     }
@@ -1036,7 +1068,7 @@ export class RunManager {
       prompt: (agent.id === "claude" ? (s: string) => s : (s: string) => expandSlash(s, meta.cwd, this.workspaceRoot || meta.cwd))(first ? prompt : promptWithAttachments(prompt, files)),
       model: meta.model, effort: meta.effort, planMode: !!meta.planMode, permissionMode: meta.permissionMode,
       budgetUsd: agent.capabilities.costUsd ? meta.budgetUsd : null,
-      rules: [(agent.id === "claude" ? headlessRules : agentHeadlessRules)(this._appsCli()), isRoutedId(meta.model) ? LOCAL_MODEL_RULE : null, outputsDir ? outputsRule(outputsDir) : null, meta.extraPrompt || null].filter(Boolean).join("\n\n"),
+      rules: [(agent.id === "claude" ? headlessRules : agentHeadlessRules)(this._appsCli(), !!meta.autonomous), isRoutedId(meta.model) ? LOCAL_MODEL_RULE : null, outputsDir ? outputsRule(outputsDir) : null, meta.extraPrompt || null].filter(Boolean).join("\n\n"),
       planRule: meta.planMode ? PLAN_MODE_RULE : null,
       addDirs,
     };
@@ -1141,6 +1173,7 @@ export class RunManager {
           meta.status = "waiting";
           meta.question = question;
           meta.error = null;
+          if (meta.autonomous) this._autonomousQuestion(meta, question);
         } else if (lastResultFailed !== null) {
           meta.status = lastResultFailed ? "failed" : "succeeded";
         } else {
@@ -1286,9 +1319,17 @@ export function normaliseMeta(m: any): RunMeta {
  * until you send it.
  */
 export function drainable(meta: Pick<RunMeta, "status" | "queued" | "queueAutoSend">): boolean {
-  const ended = meta.status === "succeeded" || meta.status === "failed" || (meta.status === "waiting" && !!meta.queueAutoSend);
+  // A question goes out answered with auto-send on, or when the queue holds the dashboard's answer to an autonomous run's question.
+  const answered = !!meta.queueAutoSend || (meta.queued || []).some((q) => q.auto);
+  const ended = meta.status === "succeeded" || meta.status === "failed" || (meta.status === "waiting" && answered);
   return ended && !!meta.queued && meta.queued.length > 0;
 }
+
+/**
+ * The dashboard's answer when an autonomous run asks a question anyway (once per run: RunManager._autonomousQuestion).
+ * Queued as an `auto` message, so it goes out under the same limits as a reply.
+ */
+export const AUTONOMOUS_ANSWER = "No one is available to answer: this is an autonomous run. Choose the option you'd recommend, record the decision and why on the ticket or PR, and carry on.";
 
 /** Leads a queue auto-sent over an open question. */
 export const QUEUED_OVER_QUESTION = "(Sent from my queue: I typed this before you asked your question, so it isn't my answer. Work on this first, then ask your question again when you're done.)";

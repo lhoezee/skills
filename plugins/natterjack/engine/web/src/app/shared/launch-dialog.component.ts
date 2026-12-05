@@ -62,6 +62,11 @@ const PERM_LABELS: Record<string, string> = {
             <label class="chk full" title="Claude can read and answer but not change anything. You can switch it off from the run page later.">
               <input type="checkbox" [checked]="planMode()" (change)="planMode.set($any($event.target).checked)"> Plan mode (read-only) — switch off later from the run if it needs to make changes
             </label>
+            @if (!hasAutoOption()) {
+              <label class="chk full" title="Nobody answers its questions: it makes the call it would recommend and records it on the ticket or PR, and marks what needs a person with a hold label instead of stopping to ask.">
+                <input type="checkbox" [checked]="autonomous()" (change)="autonomous.set($any($event.target).checked)"> Autonomous (no questions)
+              </label>
+            }
             @for (s of docSources(); track s.key) {
               <label class="chk full" [title]="'Tells Claude to search ' + s.name + ' through its connector and cite the pages it uses'">
                 <input type="checkbox" [checked]="useDocs().has(s.key)" (change)="toggleDocs(s.key, $any($event.target).checked)"> Use {{ s.name }}
@@ -112,6 +117,9 @@ export class LaunchDialogComponent {
   readonly perm = signal('auto');
   readonly budget = signal(5);
   readonly planMode = signal(false);
+  /** Nobody answers its questions (RunMeta.autonomous). A preset with an `auto` option sets it with that instead. */
+  readonly autonomous = signal(false);
+  readonly hasAutoOption = computed(() => (this.preset()?.options || []).some((o) => o.name === 'auto'));
   /** Searchable docs sources (Confluence, …) a run can be told to use. */
   readonly docSources = computed(() => this.data.docSites().filter((s) => s.searchable));
   readonly useDocs = signal<ReadonlySet<string>>(new Set());
@@ -155,6 +163,7 @@ export class LaunchDialogComponent {
       this.perm.set((p && p.permissionMode) || 'auto');
       this.budget.set((p && p.budgetUsd) || 5);
       this.planMode.set(!!r.planMode);
+      this.autonomous.set(false);
       this.useDocs.set(new Set(r.docSources || []));
       if (!this.data.docSites().length) this.data.loadDocs();
       this.prompt.set(r.prompt || '');
@@ -193,6 +202,7 @@ export class LaunchDialogComponent {
       trigger: r.trigger,
       attachments: this.att()?.ids() || [],
     };
+    if (this.autonomous() && !this.hasAutoOption()) body.autonomous = true;
     const docs = [...this.useDocs()].filter((k) => this.docSources().some((s) => s.key === k));
     if (docs.length) { body.docSources = docs; if (r.docPage && docs.length === 1) body.docPage = r.docPage; }
     if (this.capOn() && this.agent() === 'claude') body.budgetUsd = Number(this.budget()) || 5;
