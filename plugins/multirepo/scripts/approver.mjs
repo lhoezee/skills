@@ -215,13 +215,22 @@ export function isBot(login, bot) {
   return !!b && (l === b || l === `${b}-pull-request-reviewer`);
 }
 
+/** Labels that hold a PR for a person (plus the policy's `holdLabels`, when it has any). */
+export const HOLD_LABELS = ["hold", "needs-human", "do-not-merge"];
+
 /**
  * Why a PR can't be approved without a person, by the policy (empty when it can). `pr` is gh pr
- * view's { url, state, author, isDraft, statusCheckRollup, reviews } plus { unresolved }: open threads.
+ * view's { url, state, author, isDraft, statusCheckRollup, reviews, labels } plus { unresolved }: open threads.
  */
 export function prBlockers(policy, pr, identity) {
   const out = [];
   const name = pr.url.replace(/^https?:\/\/[^/]+\//, "");
+  // A hold label means a person decides, whatever the risk: only a person removing it releases the PR.
+  const holds = new Set([...HOLD_LABELS, ...((policy.holdLabels || []).map((l) => String(l).toLowerCase()))]);
+  for (const l of Array.isArray(pr.labels) ? pr.labels : []) {
+    const label = typeof l === "string" ? l : l && l.name;
+    if (label && holds.has(String(label).toLowerCase())) out.push(`${name} is labelled ${label}: a person decides`);
+  }
   if (pr.state && pr.state !== "OPEN") out.push(`${name} is ${String(pr.state).toLowerCase()}`);
   if (pr.isDraft) out.push(`${name} is a draft`);
   const checks = Array.isArray(pr.statusCheckRollup) ? pr.statusCheckRollup : [];
@@ -361,7 +370,7 @@ function unresolvedThreads(owner, name, number) {
 
 /** A PR's state for the conditions and its changes for the rules, read with gh at its current head. */
 function prState(url) {
-  const pr = JSON.parse(gh(["pr", "view", url, "--json", "url,number,state,author,isDraft,headRefOid,baseRefOid,statusCheckRollup,reviews,files"]));
+  const pr = JSON.parse(gh(["pr", "view", url, "--json", "url,number,state,author,isDraft,headRefOid,baseRefOid,statusCheckRollup,reviews,labels,files"]));
   const m = /github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/.exec(url);
   const unresolved = m ? unresolvedThreads(m[1], m[2], m[3]) : 0;
   const repo = m ? `${m[1]}/${m[2]}` : null;
@@ -395,8 +404,10 @@ function actOnPrs(prs, a, method) {
   const done = [];
   try {
     for (const pr of prs) {
-      const now = JSON.parse(gh(["pr", "view", pr.url, "--json", "headRefOid,state"]));
+      const now = JSON.parse(gh(["pr", "view", pr.url, "--json", "headRefOid,state,labels"]));
       if (now.state !== "OPEN" || now.headRefOid !== pr.headRefOid) throw new Error(`${pr.url} changed since it was assessed (now ${String(now.state).toLowerCase()} at ${String(now.headRefOid).slice(0, 7)})`);
+      const held = (now.labels || []).map((l) => l.name).find((l) => HOLD_LABELS.includes(String(l).toLowerCase()));
+      if (held) throw new Error(`${pr.url} was labelled ${held} since it was assessed: a person decides`);
       gh(["api", `repos/${pr.repo}/pulls/${pr.number}/reviews`, "--method", "POST", "--input", "-"],
         JSON.stringify({ commit_id: pr.headRefOid, event: "APPROVE", body: `Approved by the Natterjack Approver: ${a.level} risk. ${a.rationale || ""}`.trim() }));
       done.push(`approved ${pr.url}`);

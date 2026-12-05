@@ -161,6 +161,16 @@ export interface RunMeta {
   addDirs?: string[];
   /** The agent CLI that runs it ('claude' when missing: runs from before agents). */
   agent?: AgentId;
+  /**
+   * Nobody answers this run's questions (a preset's `auto` option, the Factory's autonomous mode, or
+   * `autonomous` on the launch): its rules say to decide and record instead of asking.
+   */
+  autonomous?: boolean;
+  /**
+   * An autonomous run that asked anyway: how many times the dashboard answered for it ("decide
+   * yourself"). Only the first question is answered; a later one waits, with the run flagged.
+   */
+  autoAnswered?: number;
   status: RunStatus;
   startedAt: string;
   endedAt: string | null;      // end of the latest turn
@@ -276,6 +286,8 @@ export interface QueuedMessage {
   id: string;
   text: string;
   at: string;
+  /** Queued by the dashboard, not typed: the answer to an autonomous run's question (RunMeta.autoAnswered). */
+  auto?: boolean;
 }
 
 /** One watched pull request and what the last check saw. */
@@ -304,6 +316,8 @@ export interface PrSnapshot {
   lastInlineCommentAt?: string;
   /** When the signed-in login last opened, reviewed or commented on the PR, or '' for never. The first look wakes on feedback newer than this. */
   myLastActivityAt?: string;
+  /** The PR's label names, sorted. (Missing in snapshots from before it was added: the next check only records them.) */
+  labels?: string[];
 }
 
 /**
@@ -491,6 +505,8 @@ export interface LaunchRequest {
   /** With one docSource: the page the question is about. */
   docPage?: string;
   attachments?: string[];      // ids from POST /api/attachments
+  /** Nobody will answer its questions: it decides and records instead (RunMeta.autonomous). A preset's `auto` option on sets it too. */
+  autonomous?: boolean;
 }
 
 /** POST /api/runs/:id/reply  { text, attachments? } → { run }   409 while a turn is running or after hand-off */

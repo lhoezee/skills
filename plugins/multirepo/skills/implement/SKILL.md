@@ -1,6 +1,6 @@
 ---
 name: implement
-description: Implement a ticket (Linear, Jira or GitHub Issues) end to end across a multi-repo workspace (or a single repo) - find or create the ticket's worktree, check the repos are current, settle open questions up front, branch every affected repo, then run a pipeline of subagents in dependency order that plan, write, review and optionally QA the code, and finish with commits and PRs. Use whenever the user wants to implement, build, start, pick up or knock out a ticket, e.g. "implement ENG-123", "let's build ENG-456", "start on this ticket", "pick up acme/api#7", "work on this issue end to end", "take this ticket to PRs", or pastes a tracker URL and wants it done, even if they don't say "implement". No need to be in a worktree first; this skill handles placement. `--auto` runs unattended (decides, records each decision on the ticket, opens PRs, never merges).
+description: Implement a ticket (Linear, Jira or GitHub Issues) end to end across a multi-repo workspace (or a single repo) - find or create the ticket's worktree, check the repos are current, settle open questions up front, branch every affected repo, then run a pipeline of subagents in dependency order that plan, write, review and optionally QA the code, and finish with commits and PRs. Use whenever the user wants to implement, build, start, pick up or knock out a ticket, e.g. "implement ENG-123", "let's build ENG-456", "start on this ticket", "pick up acme/api#7", "work on this issue end to end", "take this ticket to PRs", or pastes a tracker URL and wants it done, even if they don't say "implement". No need to be in a worktree first; this skill handles placement. `--auto` runs unattended (never asks: decides, records each decision on the ticket, files follow-ups, opens PRs, labels what needs a person, and watches its PRs; merges only when the team's policy or CLAUDE.md says so).
 argument-hint: "<TICKET | tracker-url> [--auto] [--here] [--branch <b>]"
 ---
 
@@ -72,7 +72,7 @@ The board finds the ticket's PRs by its branch too (every few minutes, in the re
 
 ### Following the team's policy
 
-When the team's Factory policy is on (`factory.json` `enabled`), it decides the gates, not this skill's own rules. Don't read the policy and interpret it yourself: ask `decide` at each gate and do what it says. `--run` is this run's mode (step 0). Pass `--can-ask yes` when `AskUserQuestion` is in your tools (in a dashboard run it becomes a question card someone can answer later), else `no`.
+When the team's Factory policy is on (`factory.json` `enabled`), it decides the gates, not this skill's own rules. Don't read the policy and interpret it yourself: ask `decide` at each gate and do what it says. `--run` is this run's mode (step 0). Pass `--can-ask yes` when `AskUserQuestion` is in your tools (in a dashboard run it becomes a question card someone can answer later), else `no`; an autonomous run always passes `no`. A gate the policy keeps for a person (`stop`, or a rejection) still stops an autonomous run: record why on the ticket and end without a question.
 
 | `action` | Do |
 |---|---|
@@ -81,7 +81,7 @@ When the team's Factory policy is on (`factory.json` `enabled`), it decides the 
 | `pass` | `gate --decision approved --by auto --rationale "<reason>"`, carry on. When `decided` is true (a person's approval that stands), record nothing: carry on |
 | `ask` | `gate --decision pending`, then ask with `AskUserQuestion`, leading with `reason`; record the answer (`approved` / `rejected` `--by user`) |
 | `stop` | `gate --decision pending --rationale "<reason>"`, comment the reason on the ticket, and end the run: it's waiting for a person. Leave the work and the ticket's state as they are. They approve or reject it on the dashboard's Factory page (or in a later session); approving starts a new run, where `decide` says `pass` ("Already approved by …") and the work carries on from the plan file and WORKROOT. For a spec below the team's minimum, record `rejected` and `done --error "spec not ready"` instead |
-| `handoff` | The merge gate: `gate --gate merge --decision pending`, then end the run without `done` (the card waits at the merge gate until the PRs merge); this run never merges |
+| `handoff` | The merge gate: `gate --gate merge --decision pending`, then end the run without `done` (the card waits at the merge gate until the PRs merge); this run doesn't merge them, unless the team's CLAUDE.md / AGENTS.md names its own merge step for the gate |
 | `approver` | The gate is the Approver's: run `/multirepo:approve --ticket <ID> --gate <gate> --root <WORKROOT> --run <mode> --can-ask <yes\|no>` (with the ticket's labels). It records the gate itself and hands back its own `action` (`pass`, `ask`, `stop` or `handoff`): do that, without recording the gate again. Advisory (the policy doesn't enforce it), it always ends with a person deciding |
 
 A rejection ends the ticket's run: `done --error "<gate> rejected"`.
@@ -127,10 +127,16 @@ The session can't `cd` into a worktree (independent clones aren't registered git
 ### Interactive or autonomous
 
 Decide once:
-- `--auto` / `--autonomous`, **or** `AskUserQuestion` isn't in your tools (scheduled and cloud runs), **or** the user said "just go, don't ask" → **autonomous**.
+- `--auto` / `--autonomous`, **or** the dashboard's instructions say this is an autonomous run, **or** `AskUserQuestion` isn't in your tools and there's no question block either (scheduled and cloud runs), **or** the user said "just go, don't ask" → **autonomous**.
 - Otherwise **interactive**.
 
-Autonomous decides every question itself (smaller scope, reversible change, the pattern already in the codebase) and **records each decision as a ticket comment**: nobody reads the transcript of an unattended run. It never stalls on input that isn't coming, never runs `--force`/remove, and never merges. In dashboard and `claude -p` runs `AskUserQuestion` may still exist (rendered as a question block): then it's interactive.
+Autonomous decides every question itself (smaller scope, reversible change, the pattern already in the codebase) and **records each decision as a ticket comment**: nobody reads the transcript of an unattended run. It never stalls on input that isn't coming and never runs `--force`/remove. In dashboard and `claude -p` runs `AskUserQuestion` may still exist (rendered as a question block): then it's interactive, unless one of the signals above makes it autonomous.
+
+**An autonomous run never ends a turn with a question**, whatever a skill or the dashboard's general instructions say about asking or offering next steps ("Should I watch the PRs?", "Should I file follow-ups?"). An answer can take hours, and by then the branch is behind and the reviews are waiting. Instead:
+- Make the call you'd have recommended and record it, with why, on the ticket.
+- File follow-ups yourself (the team's ticket skill, when CLAUDE.md names one), related to this ticket, and list them in the closing comment. Don't build them.
+- Hold for a person with the team's hold label (`needs-human` unless CLAUDE.md / AGENTS.md names another) on the PR and a comment saying what they need to decide, never by leaving work uncommitted or a PR unopened. A gate the policy says `stop` at before any PR exists is the exception: it stops as the table says.
+- In a dashboard run, end with a PR watch block for every PR left open (the `pr` skill's Headless section), so the PRs are kept current and their reviews answered.
 
 ## 1. Read the ticket
 
@@ -283,9 +289,9 @@ Each runs only when available; none blocks the run.
 4. **Hand off; never end on a list of next steps** (a run that ends "now run commit and pr" reads as done while the work is uncommitted).
    - **The pre-PR gate first**: `decide --gate prePr`. `pass`: commit and open PRs as autonomous does. `ask`: the question below, leading with its reason. `stop`: commit nothing more, stop as the table says (the work stays in WORKROOT). `own-rules`: as follows.
    - **Interactive**: `AskUserQuestion` "Next step": **Commit and open PRs** (recommended) / **Commit only** / **Not yet** (give WORKROOT and the commands for later).
-   - **Autonomous**: `/multirepo:commit --auto --root <WORKROOT> --ticket <TICKET>`, then `/multirepo:pr --root <WORKROOT>`: request Copilot where possible, one status check, **never merge**, PR links on the ticket.
+   - **Autonomous**: `/multirepo:commit --auto --root <WORKROOT> --ticket <TICKET>`, then `/multirepo:pr --root <WORKROOT> --no-merge`: request Copilot where possible, PR links on the ticket, no question. Never let this call merge: merging waits for the merge gate below.
    - **Then the review guide**, once the PRs are open, when `stage-on --stage guide --ticket <ID>` says `on: true` (no policy on: autonomous runs it, interactive offers it): `/multirepo:review-guide <each PR> --ticket <TICKET> --root <WORKROOT>`, with what review, the security stage and QA found in its risk section. It posts a guide on each PR for its reviewers; a failure is recorded and never blocks the PR.
-   - **Then the merge gate**: `decide --gate merge`. `handoff` (or `skip`/`own-rules`): record it pending and end, without `done`; whoever the policy names merges, and the board closes the ticket once every PR is merged. `approver`: the Approver rates the PRs and, only when the policy enforces it, approves and merges them; otherwise a person does. This run itself never merges.
+   - **Then the merge gate**: `decide --gate merge`. `handoff` (or `skip`/`own-rules`): record it pending and end, without `done`; whoever the policy names merges, and the board closes the ticket once every PR is merged. `approver`: the Approver rates the PRs and, only when the policy enforces it, approves and merges them; otherwise a person does. This run doesn't merge on its own say-so: only the Approver (when enforced) or a merge step the team's CLAUDE.md / AGENTS.md names for this gate does. Autonomous: whatever is left open ends the run with a PR watch block, never a question; a PR waiting for a person carries the hold label.
    - When this conversation isn't in the worktree, say so and give `cd <WORKROOT>` for a session whose history sits with the code.
 
 ## Errors
@@ -301,4 +307,4 @@ Each runs only when available; none blocks the run.
 | Generation blocked | Stop dependent work, report, fix the cause, resume |
 | The policy says `stop` at a gate | Record it pending with the reason, comment on the ticket, end the run; a later run picks it up |
 | `wip` isn't ok | Interactive: ask; autonomous: comment on the ticket and stop |
-| Scope creep | Bugs in this ticket's feature: same branch. Anything else: ask (autonomous: record as a follow-up, don't build it) |
+| Scope creep | Bugs in this ticket's feature: same branch. Anything else: ask (autonomous: file it as a follow-up ticket related to this one, don't build it) |

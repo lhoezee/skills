@@ -101,6 +101,18 @@ test("describeChanges: checks restarting, passing before approval and other merg
   assert.deepEqual(describeChanges(snap({ reviewDecision: "APPROVED" }), snap({ reviewDecision: "APPROVED", checks: "passing" })), ["checks passed"]);
 });
 
+test("describeChanges: passing checks wake a PR that needs no review (no review decision)", () => {
+  assert.deepEqual(describeChanges(snap({ reviewDecision: "" }), snap({ reviewDecision: "", checks: "passing" })), ["checks passed"]);
+  assert.deepEqual(describeChanges(snap({ reviewDecision: "", checks: "passing" }), snap({ reviewDecision: "", checks: "passing" })), [], "only when they change");
+});
+
+test("describeChanges: a label added or removed wakes; a snapshot from before labels only records them", () => {
+  assert.deepEqual(describeChanges(snap({ labels: ["needs-human"] }), snap({ labels: [] })), ["label needs-human removed"]);
+  assert.deepEqual(describeChanges(snap({ labels: ["bug"] }), snap({ labels: ["bug", "hold"] })), ["label hold added"]);
+  assert.deepEqual(describeChanges(snap({ labels: ["bug"] }), snap({ labels: ["bug"] })), []);
+  assert.deepEqual(describeChanges(snap(), snap({ labels: ["needs-human", "bug"] })), [], "the old snapshot has no labels to compare");
+});
+
 test("prSnapshot: activity by the signed-in user is left out", async () => {
   const gh: Gh = async (args) => {
     if (args[0] === "pr") {
@@ -126,6 +138,16 @@ test("prSnapshot: activity by the signed-in user is left out", async () => {
   assert.equal(s.lastCommentId, 42);
   assert.equal(s.lastInlineCommentAt, "2026-10-02T09:30:00Z");
   assert.equal(s.myLastActivityAt, "2026-10-02T11:30:00Z"); // the inline reply beats the 11:00 review and comment
+  assert.deepEqual(s.labels, [], "no labels in the response: none");
+});
+
+test("prSnapshot: reads the PR's labels, sorted by name", async () => {
+  const gh: Gh = async (args) => {
+    if (args[0] !== "pr") return '[0,"",""]\n';
+    assert.match(args[args.length - 1], /\blabels\b/);
+    return JSON.stringify({ state: "OPEN", reviews: [], comments: [], labels: [{ name: "needs-human", color: "fff" }, { name: "bug" }] });
+  };
+  assert.deepEqual((await prSnapshot(gh, "a/b", 1, "me")).labels, ["bug", "needs-human"]);
 });
 
 test("prSnapshot: opening the PR counts as this login's activity", async () => {

@@ -307,7 +307,7 @@ export class Watcher {
 /** What one check sees on a PR. */
 export async function prSnapshot(gh: Gh, repo: string, number: number, me: string): Promise<PrSnapshot> {
   const [view, inline] = await Promise.all([
-    gh(["pr", "view", String(number), "--repo", repo, "--json", "author,createdAt,state,reviewDecision,mergeStateStatus,statusCheckRollup,reviews,comments"]),
+    gh(["pr", "view", String(number), "--repo", repo, "--json", "author,createdAt,state,reviewDecision,mergeStateStatus,statusCheckRollup,reviews,comments,labels"]),
     // One line per page with --paginate: [others' highest id, others' newest, mine newest]; each max wins.
     gh(["api", `repos/${repo}/pulls/${number}/comments?per_page=100`, "--paginate", "--jq",
       `[([.[] | select(.user.login != "${me}") | .id] | max // 0), ([.[] | select(.user.login != "${me}") | .created_at] | max // ""), ([.[] | select(.user.login == "${me}") | .created_at] | max // "")]`]),
@@ -349,6 +349,7 @@ export async function prSnapshot(gh: Gh, repo: string, number: number, me: strin
     lastInlineCommentAt,
     lastIssueCommentAt,
     myLastActivityAt,
+    labels: (Array.isArray(d.labels) ? d.labels : []).map((l: any) => String(l?.name || "")).filter(Boolean).sort(),
   };
 }
 
@@ -358,7 +359,10 @@ export async function prSnapshot(gh: Gh, repo: string, number: number, me: strin
  * comment by someone else newer than its own last activity (a reviewer bot often answers
  * within minutes of a PR opening, before the watch starts). On someone else's PR the first
  * look only records. Checks starting again (pending) never wake: Claude's own push does that.
- * Passing checks wake only an approved PR, since that's when it's ready to merge.
+ * Passing checks wake an approved PR, or one with no review decision at all (the repo requires
+ * no review), since that's when it may be ready to merge. A label added or removed wakes too
+ * (e.g. a hold label like needs-human taken off); a snapshot from before labels were read has
+ * none to compare, so it only records them.
  */
 export function describeChanges(prev: PrSnapshot | null, next: PrSnapshot): string[] {
   if (!prev) return waitingFeedback(next);
@@ -374,7 +378,11 @@ export function describeChanges(prev: PrSnapshot | null, next: PrSnapshot): stri
   if (next.lastIssueCommentAt > prev.lastIssueCommentAt) out.push("new comment");
   if (next.checks !== prev.checks) {
     if (next.checks === "failing") out.push("checks are failing");
-    else if (next.checks === "passing" && next.reviewDecision === "APPROVED") out.push("checks passed");
+    else if (next.checks === "passing" && (next.reviewDecision === "APPROVED" || !next.reviewDecision)) out.push("checks passed");
+  }
+  if (prev.labels && next.labels) {
+    for (const l of next.labels) if (!prev.labels.includes(l)) out.push(`label ${l} added`);
+    for (const l of prev.labels) if (!next.labels.includes(l)) out.push(`label ${l} removed`);
   }
   if (next.mergeStateStatus !== prev.mergeStateStatus) {
     if (next.mergeStateStatus === "BEHIND") out.push("branch is behind its base");

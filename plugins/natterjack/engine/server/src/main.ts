@@ -1451,6 +1451,10 @@ function launchRun(body: LaunchRequest, trigger: string): RunMeta {
   const args = body.args || {};
   const argText = Object.values(args).filter(Boolean).join(" ");
   const docs = docsRunNote(body.docSources, body.docPage);
+  // Nobody answers it: asked for on the launch, or an `auto` option is on (Implement's --auto, the Factory's autonomous mode).
+  const autoOption = (preset?.options || []).find((o: any) => o.name === "auto");
+  const autoAsked = body.options?.auto;
+  const autonomous = body.autonomous === true || autoAsked === true || (autoAsked === undefined && !!autoOption?.default);
 
   return runs.start({
     docSources: docs.keys,
@@ -1472,6 +1476,7 @@ function launchRun(body: LaunchRequest, trigger: string): RunMeta {
     meetingId: trigger === "meetings" && typeof body.meetingId === "string" && MEETING_ID_RE.test(body.meetingId) ? body.meetingId : undefined,
     attachments: attachmentIds,
     agent: agentId,
+    autonomous,
   });
 }
 

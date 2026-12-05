@@ -87,6 +87,10 @@ test("a PR's conditions: checks, review bots, threads, drafts and the Approver's
   assert.deepEqual(prBlockers(p({ reviewers: { bots: ["copilot"], noUnresolved: false } }), pr({ unresolved: 2 }), null), []);
   assert.match(prBlockers(p(), pr({ isDraft: true }), null)[0], /is a draft/);
   assert.match(prBlockers(p(), pr({ author: { login: "Approver-Bot" } }), "approver-bot")[0], /can't approve its own PR/);
+  // A hold label: a person decides, whatever else holds.
+  assert.deepEqual(prBlockers(p(), pr({ labels: [{ name: "Needs-Human" }] }), null), ["acme/api/pull/7 is labelled Needs-Human: a person decides"]);
+  assert.match(prBlockers(p(), pr({ labels: ["do-not-merge"] }), null)[0], /labelled do-not-merge/);
+  assert.deepEqual(prBlockers(p(), pr({ labels: [{ name: "enhancement" }] }), null), []);
 });
 
 const RULES_NONE = { level: null, rules: [], stats: { files: 1, lines: 2, repos: 1 } };

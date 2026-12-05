@@ -12,6 +12,7 @@
         }
         <div class="ttl">
           <span class="status-badge" [class]="'status-badge ' + st()!.cls">@if (r.status === 'running') { <span class="spin"></span> }{{ st()!.label }}</span>
+          @if (r.autonomous) { <span class="tag" title="Nobody answers this run's questions: it decides, records why on the ticket or PR, and marks what needs a person with a hold label">autonomous</span> }
           @if (titleDraft() !== null) {
             <form class="rename" (submit)="$event.preventDefault(); saveTitle()">
               <input #titleInput [value]="titleDraft()" (input)="titleDraft.set($any($event.target).value)" (keydown.escape)="cancelTitle()"

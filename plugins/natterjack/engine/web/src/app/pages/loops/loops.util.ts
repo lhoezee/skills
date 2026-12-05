@@ -1,12 +1,10 @@
 /** The Loops page's pure parts: what a watch is in words, and the routine form's draft. Unit tested. */
 
-import type { Preset, RoutineInput, RoutineView, RunMeta, RunWatch } from '../../../../../shared/api';
+import type { Preset, RoutineInput, RoutineView, RunWatch } from '../../../../../shared/api';
 import { DAY_KEYS, formatMinutes, routineDays } from '../../../../../shared/loops';
 
 /** A run's watch is on. */
-export function watching(r: Pick<RunMeta, 'watch'>): boolean {
-  return !!r.watch && !r.watch.endedAt;
-}
+export { watching } from '../../shared/run-status';
 
 /** What a watch waits for, in words. */
 export function watchWhat(w: RunWatch): string {

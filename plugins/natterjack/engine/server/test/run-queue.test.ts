@@ -2,7 +2,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { RunManager, drainable, queuedText, normaliseMeta, runLabel, QUEUED_OVER_QUESTION } from "../src/runs.ts";
+import { RunManager, drainable, queuedText, normaliseMeta, runLabel, QUEUED_OVER_QUESTION, AUTONOMOUS_ANSWER } from "../src/runs.ts";
 import { agentOf } from "../src/agents/index.ts";
 import { fakeClaude, settled } from "./fake-claude.ts";
 
@@ -180,4 +180,103 @@ test("editing or removing a message that already went out is refused", () => {
   assert.throws(() => runs.editQueued("r1", "gone", "x"), /already sent/);
   assert.throws(() => runs.removeQueued("r1", "gone"), /already sent/);
   assert.throws(() => runs.sendQueued("r1"), /Nothing is queued/);
+});
+
+// ------------------------------------------------------------ autonomous runs
+
+/** Resolves once the run is idle with its queue held back by a limit. */
+async function held(runs: RunManager, id: string, ms = 15000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const m = runs.get(id);
+    if (m && !runs.live.has(id) && m.queueBlocked) return m;
+    if (Date.now() > end) throw new Error(`run ${id} still ${m && m.status}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+test("drainable: the dashboard's answer to an autonomous run's question sends the queue over it", () => {
+  assert.equal(drainable({ status: "waiting", queued: [{ id: "a", text: AUTONOMOUS_ANSWER, at: "", auto: true }] }), true);
+  assert.equal(drainable({ status: "cancelled", queued: [{ id: "a", text: AUTONOMOUS_ANSWER, at: "", auto: true }] }), false);
+});
+
+test("an autonomous run that asks is told to decide for itself, once, and the question stays in the transcript", async () => {
+  const dir = fs.mkdtempSync(path.join(TMP, "run-"));
+  const runs = manager(dir);
+  const run = runs.start({ prompt: "slow ask", cwd: dir, autonomous: true });
+  assert.equal(run.autonomous, true);
+  const done = await settled(runs, run.id, ["succeeded"]);
+  assert.equal(done.turns, 2);
+  assert.equal(done.autoAnswered, 1);
+  assert.equal(done.flagged, false);
+  assert.deepEqual(done.queued, []);
+  const events = runs.events(run.id) as any[];
+  assert.ok(events.some((e) => e.type === "divider" && /asked "Which\?"/.test(e.text)), "the question is kept as a divider");
+  assert.equal(events.filter((e) => e.type === "human").at(-1).text, AUTONOMOUS_ANSWER, "sent as is: not as a queued message over a question");
+});
+
+test("an autonomous run that asks again after the dashboard answered waits for a person, flagged", async () => {
+  const dir = fs.mkdtempSync(path.join(TMP, "run-"));
+  const runs = manager(dir);
+  fake.alwaysAsk(true);
+  try {
+    const run = runs.start({ prompt: "Do the ticket", cwd: dir, autonomous: true });
+    runs.setQueueAutoSend(run.id, true);
+    const waiting = await settled(runs, run.id, ["waiting"]);
+    assert.equal(waiting.turns, 2);
+    assert.equal(waiting.autoAnswered, 2);
+    assert.equal(waiting.flagged, true);
+    assert.equal(waiting.queueAutoSend, false, "auto-send is off, so a queued message can't go out over the question");
+    assert.equal(waiting.question![0].question, "Which?");
+    assert.deepEqual(waiting.queued, []);
+  } finally { fake.alwaysAsk(false); }
+});
+
+test("a run that isn't autonomous still waits on its question", async () => {
+  const dir = fs.mkdtempSync(path.join(TMP, "run-"));
+  const runs = manager(dir);
+  const run = runs.start({ prompt: "slow ask", cwd: dir });
+  const waiting = await settled(runs, run.id, ["waiting"]);
+  assert.equal(waiting.turns, 1);
+  assert.equal(waiting.autoAnswered, undefined);
+  assert.equal(waiting.autonomous, undefined);
+});
+
+test("the dashboard's answer waits out a limit like a reply; a person answering first replaces it", async () => {
+  const dir = fs.mkdtempSync(path.join(TMP, "run-"));
+  let blocker: string | null = null;
+  const runs = manager(dir, () => ({ blocker }));
+  const run = runs.start({ prompt: "slow ask", cwd: dir, autonomous: true });
+  blocker = "Already 3 runs in flight (limit 3).";
+  const blocked = await held(runs, run.id);
+  assert.equal(blocked.status, "waiting");
+  assert.equal(blocked.queueBlocked, blocker);
+  assert.deepEqual(blocked.queued!.map((q) => q.auto), [true]);
+
+  blocker = null;
+  runs.reply(run.id, "Use A");
+  const done = await settled(runs, run.id, ["succeeded"]);
+  assert.equal(done.turns, 2);
+  assert.deepEqual(done.queued, []);
+  assert.equal((runs.events(run.id).filter((e: any) => e.type === "human").at(-1) as any).text, "Use A");
+});
+
+test("the dashboard's answer stays queued when the turn that would send it can't start", async () => {
+  const dir = fs.mkdtempSync(path.join(TMP, "run-"));
+  let blocker: string | null = null;
+  const runs = manager(dir, () => ({ blocker }));
+  const run = runs.start({ prompt: "slow ask", cwd: dir, autonomous: true });
+  blocker = "Already 3 runs in flight (limit 3).";
+  await held(runs, run.id);
+  blocker = null;
+  const claude = agentOf("claude");
+  const spawn = claude.spawn;
+  claude.spawn = () => { throw Object.assign(new Error("spawn ENAMETOOLONG"), { code: "ENAMETOOLONG" }); };
+  try {
+    const sent = runs.sendQueued(run.id);
+    assert.equal(sent.status, "failed");
+    assert.deepEqual(runs.get(run.id)!.queued!.map((q) => q.auto), [true], "nothing went out, so the answer is still there to send");
+  } finally {
+    claude.spawn = spawn;
+  }
 });

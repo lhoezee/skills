@@ -34,7 +34,7 @@ import { runStatus, toReview } from './run-status';
         <div class="title"><span class="lbl">{{ r.label }} </span><span class="tags">
           @if (r.flagged) { <span class="tag amber" title="You flagged this run as needing you">⚑ needs me</span> }
           @if (needsAnswer()) { <span class="tag amber">needs answer</span> }
-          @if (review()) { <span class="tag review" title="Finished and not rated yet: open it and mark it Good or Needed fix (it leaves Focus after a day anyway)">to review</span> }
+          @if (review()) { <span class="tag review" title="Finished in the last day and not rated yet: open it and mark it Good or Needed fix if you like (it's under To review, not Focus)">to review</span> }
           @if (r.watch && !r.watch.endedAt) { <span class="tag routine" [title]="watchTitle()">{{ r.watch.kind === 'every' ? 'looping' : r.watch.approval === 'pending' ? 'approve check' : 'watching' }}</span> }
           @if (r.warning) { <span class="tag amber" [title]="r.warning">bg stopped</span> }
           @if (r.trigger && r.trigger.startsWith('routine:')) { <span class="tag routine">routine</span> }

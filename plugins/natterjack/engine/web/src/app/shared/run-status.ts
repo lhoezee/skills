@@ -13,14 +13,15 @@ export const routineOf = (r: { trigger?: string | null }): string | null => {
 export const MANUAL_RUNS = '_manual';
 /**
  * The Activity page's History filters. `routine`: a routine's id (only its runs), MANUAL_RUNS (no
- * routine's runs) or empty (all). `q`: every whitespace-separated term must appear in the run's
+ * routine's runs) or empty (all). `autonomous`: only autonomous runs (RunMeta.autonomous). `q`: every whitespace-separated term must appear in the run's
  * title or ticket, case-insensitively.
  */
-export const filterRuns = <T extends { trigger?: string | null; label?: string | null; implementingTicket?: string | null }>(
-  runs: T[], { routine = '', q = '' }: { routine?: string; q?: string },
+export const filterRuns = <T extends { trigger?: string | null; label?: string | null; implementingTicket?: string | null; autonomous?: boolean }>(
+  runs: T[], { routine = '', q = '', autonomous = false }: { routine?: string; q?: string; autonomous?: boolean },
 ): T[] => {
   const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
   return runs.filter((r) => {
+    if (autonomous && !r.autonomous) return false;
     const from = routineOf(r);
     if (routine === MANUAL_RUNS ? from : routine && from !== routine) return false;
     if (!terms.length) return true;
@@ -30,12 +31,17 @@ export const filterRuns = <T extends { trigger?: string | null; label?: string |
 };
 /** A routine run that finished fine: it ran on a schedule, so it needs no rating (a failed one still does). */
 const routineDone = (r: { trigger?: string | null; status: string }) => !!routineOf(r) && r.status === 'succeeded';
+/** A run with a watch still on: it's still being worked on (it wakes when something changes). */
+export const watching = (r: Pick<RunMeta, 'watch'>): boolean => !!r.watch && !r.watch.endedAt;
 /**
  * Finished fine in the last day and not rated yet: it may still be waiting on you (e.g. "test this
  * and tell me"). Never a run mirrored from a linked computer (RunMeta.remote): it's rated there.
+ * Never an autonomous run (RunMeta.autonomous): nobody is meant to come back to it; what needs a
+ * person shows on its ticket or PR, or as a question it was flagged for.
  */
-export function toReview(r: Pick<RunMeta, 'status' | 'verdict' | 'endedAt' | 'remote'> & Partial<Pick<RunMeta, 'trigger' | 'turns'>>, now = Date.now()): boolean {
+export function toReview(r: Pick<RunMeta, 'status' | 'verdict' | 'endedAt' | 'remote'> & Partial<Pick<RunMeta, 'trigger' | 'turns' | 'autonomous'>>, now = Date.now()): boolean {
   if (r.remote) return false;
+  if (r.autonomous) return false;
   // A session from a terminal (opened or moved here) is yours already: only a turn run from here is up for review.
   if (terminalOnly(r)) return false;
   if (routineDone(r)) return false;

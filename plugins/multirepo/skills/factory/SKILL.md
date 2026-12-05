@@ -49,4 +49,4 @@ Run them one at a time: a session is one agent. For several at once, use the das
 
 Summarize: what came in, where each ticket is, what waits on a person (and where: the Factory page's Tickets view, or the PR), and what's left in the queue.
 
-Never merge, never change the policy, and never pull a ticket the intake doesn't name.
+Never ask (an autonomous ticket that needs a person carries the hold label and a comment, or waits at its gate), never merge from here, never change the policy, and never pull a ticket the intake doesn't name.

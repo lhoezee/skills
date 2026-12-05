@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const { agentOf, isAgentId, withRules, agentHeadlessRules } = await import("../src/agents/index.ts");
+const { agentOf, isAgentId, withRules, agentHeadlessRules, AUTONOMOUS_RULE } = await import("../src/agents/index.ts");
 const { headlessRules } = await import("../src/runs.ts");
 const { translateCopilot, parseCopilotModels } = await import("../src/agents/copilot.ts");
 const { translateCodex, parseCodexModels } = await import("../src/agents/codex.ts");
@@ -39,6 +39,28 @@ test("headless rules: apps go through the dashboard's apps command when it can s
     const without = rules(null);
     assert.doesNotMatch(without, /dashboard\.mjs|apps start/, "hosted or no apps: no command to offer");
     assert.match(without, /Apps page/);
+  }
+});
+
+test("headless rules: an autonomous run is told to decide and record, never to ask; the rest is the same", () => {
+  const cli = 'node "/w/engine/bin/dashboard.mjs"';
+  for (const rules of [headlessRules, agentHeadlessRules]) {
+    const asks = rules(cli);
+    assert.equal(rules(cli, false), asks, "not autonomous: the rules as they were");
+    assert.match(asks, /end your turn with exactly one block/);
+    assert.match(asks, /end with the question block/);
+
+    const auto = rules(cli, true);
+    assert.notEqual(auto, asks);
+    assert.ok(auto.includes(AUTONOMOUS_RULE));
+    assert.match(auto, /Never end your turn with a question block/);
+    assert.match(auto, /needs-human/);
+    assert.match(auto, /PR watch block/);
+    assert.doesNotMatch(auto, /end your turn with exactly one block|end with the question block|<<QUESTION>>|Approval gates must always be surfaced/, "no instruction to ask");
+    // The background, keep-running and loop rules are word for word the same.
+    const tail = asks.slice(asks.indexOf("\n\n") + 2, asks.indexOf("\n\nDon't end on a to-do list"));
+    assert.ok(auto.endsWith(tail), "background, apps and watch rules unchanged");
+    assert.ok(auto.includes(`\`${cli} apps start --stack <id>\``));
   }
 });
 

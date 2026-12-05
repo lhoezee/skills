@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RunMeta } from '../../../../shared/api';
-import { MANUAL_RUNS, REVIEW_WINDOW_MS, filterRuns, needsAnswer, toReview, unrated } from './run-status';
+import { MANUAL_RUNS, REVIEW_WINDOW_MS, filterRuns, needsAnswer, toReview, unrated, watching } from './run-status';
 
 const NOW = Date.parse('2026-10-23T12:00:00.000Z');
 const ended = (ms: number) => new Date(NOW - ms).toISOString();
@@ -11,6 +11,9 @@ describe('toReview', () => {
 
   it('a run that finished fine in the last day and is unrated', () => {
     expect(toReview(fine, NOW)).toBe(true);
+  });
+  it('never an autonomous run: nobody is meant to come back and rate it', () => {
+    expect(toReview({ ...fine, autonomous: true }, NOW)).toBe(false);
   });
   it('not once rated, older than a day, unfinished or not succeeded', () => {
     expect(toReview({ ...fine, verdict: 'good' }, NOW)).toBe(false);
@@ -99,6 +102,12 @@ describe('filterRuns', () => {
   it('no routine and no search keeps every run', () => {
     expect(ids(filterRuns(runs, {}))).toEqual(['a', 'b', 'c', 'd', 'e']);
   });
+  it('autonomous keeps only the autonomous runs, and combines with the others', () => {
+    const mixed = [{ ...runs[0], autonomous: true }, runs[1], { ...runs[2], autonomous: true }];
+    expect(ids(filterRuns(mixed, { autonomous: true }))).toEqual(['a', 'c']);
+    expect(ids(filterRuns(mixed, { autonomous: true, q: 'login' }))).toEqual(['a']);
+    expect(ids(filterRuns(mixed, { autonomous: false }))).toEqual(['a', 'b', 'c']);
+  });
   it('MANUAL_RUNS drops every routine run and keeps the rest', () => {
     expect(ids(filterRuns(runs, { routine: MANUAL_RUNS }))).toEqual(['a', 'c', 'd']);
   });
@@ -114,5 +123,15 @@ describe('filterRuns', () => {
   it('search and routine combine', () => {
     expect(ids(filterRuns(runs, { routine: MANUAL_RUNS, q: 'sweep' }))).toEqual([]);
     expect(ids(filterRuns(runs, { routine: MANUAL_RUNS, q: 'docs' }))).toEqual(['d']);
+  });
+});
+
+describe('watching', () => {
+  const w = { kind: 'github-pr', prs: [], everyMinutes: 5, prompt: '', startedAt: '', expiresAt: '', nextCheckAt: '', lastCheckAt: null, lastChangeAt: null, lastChange: null, wakes: 0, error: null, endedAt: null, endReason: null } as RunMeta['watch'];
+  it('a run whose watch is still on, not one that ended or never had one', () => {
+    expect(watching({ watch: w })).toBe(true);
+    expect(watching({ watch: { ...w!, endedAt: '2026-10-23T12:00:00.000Z' } })).toBe(false);
+    expect(watching({ watch: null })).toBe(false);
+    expect(watching({})).toBe(false);
   });
 });
